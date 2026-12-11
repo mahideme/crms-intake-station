@@ -1,0 +1,850 @@
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+import hashlib
+import hmac
+import os
+import secrets
+import shutil
+import uuid
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    select,
+)
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
+
+DATABASE_URL = os.getenv(
+    "CRMS_DATABASE_URL",
+    os.environ["DATABASE_URL"],
+)
+STORAGE_ROOT = Path(os.getenv("CRMS_STORAGE_ROOT", r"C:\CRMS_Data"))
+ORIGINALS_DIR = STORAGE_ROOT / "originals"
+ORGANIZED_DIR = STORAGE_ROOT / "organized"
+STAGING_DIR = STORAGE_ROOT / "staging"
+PREVIEW_CACHE_DIR = STORAGE_ROOT / "previews"
+
+for folder in (ORIGINALS_DIR, ORGANIZED_DIR, STAGING_DIR, PREVIEW_CACHE_DIR):
+    folder.mkdir(parents=True, exist_ok=True)
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".pdf"}
+SESSION_MAX_HOURS = 8
+SESSION_IDLE_MINUTES = 30
+LOCKOUT_THRESHOLD = 5
+LOCKOUT_MINUTES = 15
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, future=True)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
+Base = declarative_base()
+
+
+class RegionArea(Base):
+    __tablename__ = "region_areas"
+    id = Column(Integer, primary_key=True)
+    macro_region = Column(String(50), nullable=False)
+    zone = Column(String(100))
+    woreda = Column(String(100))
+    area_code = Column(String(10), unique=True, nullable=False)
+    is_active = Column(Boolean, default=True)
+
+
+class User(Base):
+    __tablename__ = "users"
+    user_id = Column(String(36), primary_key=True)
+    username = Column(String(50), unique=True, nullable=False)
+    full_name = Column(String(100), nullable=False)
+    role = Column(String(30), nullable=False)
+    assigned_cluster = Column(String(50))
+    is_active = Column(Boolean, default=True)
+    password_hash = Column(String(255))
+    failed_attempts = Column(Integer, default=0, nullable=False)
+    locked_until = Column(DateTime)
+    must_change_password = Column(Boolean, default=False, nullable=False)
+
+
+class SessionRecord(Base):
+    __tablename__ = "sessions"
+    session_token = Column(String(128), primary_key=True)
+    user_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime)
+
+
+class Child(Base):
+    __tablename__ = "children"
+    child_id = Column(String(30), primary_key=True)
+    area_id = Column(Integer, ForeignKey("region_areas.id"), nullable=False)
+    woreda = Column(String(100))
+    kebele = Column(String(100))
+    full_name = Column(String(150), nullable=False)
+    status = Column(String(20))
+
+
+class Batch(Base):
+    __tablename__ = "batches"
+    batch_id = Column(String(36), primary_key=True)
+    area_code = Column(String(10), ForeignKey("region_areas.area_code"), nullable=False)
+    task_type = Column(String(50), nullable=False)
+    reporting_year = Column(Integer, nullable=False)
+    intake_method = Column(String(30), nullable=False)
+    stage = Column(String(20), default="Draft", nullable=False)
+    work_status = Column(String(20))
+    assigned_user_id = Column(String(36), ForeignKey("users.user_id"))
+    issues_acknowledged = Column(Boolean, default=False, nullable=False)
+    confirmed_at = Column(DateTime)
+    distributed_at = Column(DateTime)
+    completed_at = Column(DateTime)
+    completed_by = Column(String(36), ForeignKey("users.user_id"))
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class BatchChild(Base):
+    __tablename__ = "batch_children"
+    batch_child_id = Column(String(36), primary_key=True)
+    batch_id = Column(String(36), ForeignKey("batches.batch_id"), nullable=False)
+    child_id = Column(String(30), ForeignKey("children.child_id"), nullable=False)
+    sort_order = Column(Integer, nullable=False)
+    work_state = Column(String(20), default="Pending", nullable=False)
+    failure_reason = Column(Text)
+    processed_by = Column(String(36), ForeignKey("users.user_id"))
+    processed_at = Column(DateTime)
+
+
+class DocumentPhoto(Base):
+    __tablename__ = "document_photos"
+    doc_id = Column(String(36), primary_key=True)
+    child_id = Column(String(30), ForeignKey("children.child_id"), nullable=False)
+    reporting_year = Column(Integer, nullable=False)
+    doc_type = Column(String(30), nullable=False)
+    original_filename = Column(String(255), nullable=False)
+    standardized_filename = Column(String(255), nullable=False)
+    storage_path = Column(String(500), nullable=False)
+    revision_number = Column(Integer, default=1)
+    is_active_revision = Column(Boolean, default=True)
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
+    batch_id = Column(String(36), ForeignKey("batches.batch_id"))
+    match_status = Column(String(20), default="unassociated", nullable=False)
+    idempotency_key = Column(String(100), unique=True)
+    sha256_hash = Column(String(64))
+
+
+class UnmatchedPhoto(Base):
+    __tablename__ = "unmatched_photos"
+    id = Column(String(36), primary_key=True)
+    original_filename = Column(String(255), nullable=False)
+    storage_path = Column(String(500), nullable=False)
+    area_code = Column(String(20), nullable=False)
+    reporting_year = Column(Integer, nullable=False)
+    reason = Column(String(255))
+    uploaded_by = Column(String(50))
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
+    is_resolved = Column(Boolean, default=False)
+    matched_child_id = Column(String(30))
+
+
+class RegionCoverage(Base):
+    __tablename__ = "region_coverage"
+    coverage_id = Column(String(36), primary_key=True)
+    user_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
+    area_code = Column(String(10), ForeignKey("region_areas.area_code"), nullable=False)
+    starts_on = Column(Date, nullable=False)
+    ends_on = Column(Date, nullable=False)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    audit_id = Column(Integer, primary_key=True, autoincrement=True)
+    actor_user_id = Column(String(36), ForeignKey("users.user_id"))
+    action = Column(String(80), nullable=False)
+    entity_type = Column(String(50), nullable=False)
+    entity_id = Column(String(64), nullable=False)
+    details_json = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    notification_id = Column(String(36), primary_key=True)
+    recipient_user_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
+    message = Column(Text, nullable=False)
+    is_read = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+def hash_password(password: str, iterations: int = 200_000) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
+    return f"pbkdf2_sha256${iterations}${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: Optional[str]) -> bool:
+    if not stored_hash:
+        return False
+    try:
+        algo, iter_s, salt, digest_hex = stored_hash.split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("utf-8"), int(iter_s)
+        )
+        return hmac.compare_digest(dk.hex(), digest_hex)
+    except Exception:
+        return False
+
+
+def audit(
+    db: Session,
+    actor_id: Optional[str],
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    details: str = "",
+) -> None:
+    db.add(
+        AuditLog(
+            actor_user_id=actor_id,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            details_json=details,
+        )
+    )
+
+
+def has_region_access(db: Session, user: User, area_code: str) -> bool:
+    if user.role == "admin":
+        return True
+    if user.assigned_cluster == area_code:
+        return True
+    today = date.today()
+    cov = db.execute(
+        select(RegionCoverage).where(
+            RegionCoverage.user_id == user.user_id,
+            RegionCoverage.area_code == area_code,
+            RegionCoverage.starts_on <= today,
+            RegionCoverage.ends_on >= today,
+        )
+    ).scalar_one_or_none()
+    return cov is not None
+
+
+def require_role(user: User, allowed_roles: set[str]) -> None:
+    if user.role not in allowed_roles:
+        raise HTTPException(status_code=403, detail="Insufficient role permission")
+
+
+def propose_child_from_filename(db: Session, filename: str, area_code: str) -> Optional[str]:
+    stem = Path(filename).stem
+    candidates = [part.strip() for part in stem.replace("-", "_").split("_") if part.strip()]
+    area = db.execute(select(RegionArea).where(RegionArea.area_code == area_code)).scalar_one_or_none()
+    if not area:
+        return None
+    for token in candidates:
+        child = db.execute(
+            select(Child).where(Child.child_id == token, Child.area_id == area.id)
+        ).scalar_one_or_none()
+        if child:
+            return child.child_id
+    return None
+
+
+def build_preview(source_path: Path, doc_id: str, size: int) -> Path:
+    cache_file = PREVIEW_CACHE_DIR / f"{doc_id}_{size}.jpg"
+    if cache_file.exists():
+        return cache_file
+    if source_path.suffix.lower() == ".pdf":
+        raise HTTPException(status_code=422, detail="PDF preview requires PDF renderer; use full download")
+    try:
+        with Image.open(source_path) as img:
+            rgb = img.convert("RGB")
+            rgb.thumbnail((size, size))
+            rgb.save(cache_file, format="JPEG", quality=85)
+    except UnidentifiedImageError:
+        raise HTTPException(status_code=422, detail="File is not a readable image")
+    return cache_file
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class CreateBatchRequest(BaseModel):
+    area_code: str
+    task_type: str
+    reporting_year: int
+    intake_method: str
+
+
+class ConfirmBatchRequest(BaseModel):
+    acknowledge_issues: bool = False
+
+
+class DistributeBatchRequest(BaseModel):
+    employee_user_id: str
+
+
+class MatchUnmatchedRequest(BaseModel):
+    child_id: str
+    doc_type: str = "photo_verification"
+
+
+class FinishChildRequest(BaseModel):
+    outcome: str
+    failure_reason: Optional[str] = None
+
+
+app = FastAPI(title="CRMS Document Receiving & Organizing Service", version="1.0.0")
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_current_user(
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> User:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing session token")
+    token = authorization.removeprefix("Bearer ").strip()
+    now = datetime.utcnow()
+
+    sess = db.execute(select(SessionRecord).where(SessionRecord.session_token == token)).scalar_one_or_none()
+    if not sess or sess.revoked_at is not None or sess.expires_at <= now:
+        raise HTTPException(status_code=401, detail="Session invalid or expired")
+    if (now - sess.last_seen_at) > timedelta(minutes=SESSION_IDLE_MINUTES):
+        sess.revoked_at = now
+        db.commit()
+        raise HTTPException(status_code=401, detail="Session timed out due to inactivity")
+
+    user = db.execute(select(User).where(User.user_id == sess.user_id)).scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="User inactive or not found")
+
+    sess.last_seen_at = now
+    db.commit()
+    return user
+
+
+@app.get("/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(select(1))
+    return {"status": "ok", "timestamp": datetime.utcnow().isoformat()}
+
+
+@app.post("/session/login")
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    now = datetime.utcnow()
+    user = db.execute(select(User).where(User.username == payload.username)).scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    if user.locked_until and user.locked_until > now:
+        raise HTTPException(status_code=423, detail="Account temporarily locked due to failed attempts")
+
+    if not verify_password(payload.password, user.password_hash):
+        user.failed_attempts += 1
+        if user.failed_attempts >= LOCKOUT_THRESHOLD:
+            user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
+            user.failed_attempts = 0
+        audit(db, user.user_id, "LOGIN_FAILED", "user", user.user_id)
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    user.failed_attempts = 0
+    user.locked_until = None
+    token = secrets.token_urlsafe(48)
+    sess = SessionRecord(
+        session_token=token,
+        user_id=user.user_id,
+        expires_at=now + timedelta(hours=SESSION_MAX_HOURS),
+    )
+    db.add(sess)
+    audit(db, user.user_id, "LOGIN_SUCCESS", "user", user.user_id)
+    db.commit()
+    return {
+        "session_token": token,
+        "role": user.role,
+        "assigned_cluster": user.assigned_cluster,
+        "must_change_password": user.must_change_password,
+    }
+
+
+@app.post("/session/logout")
+def logout(
+    authorization: Optional[str] = Header(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+        sess = db.execute(select(SessionRecord).where(SessionRecord.session_token == token)).scalar_one_or_none()
+        if sess:
+            sess.revoked_at = datetime.utcnow()
+    audit(db, user.user_id, "LOGOUT", "user", user.user_id)
+    db.commit()
+    return {"logged_out": True}
+
+
+@app.post("/batches")
+def create_draft_batch(
+    payload: CreateBatchRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"organizer"})
+    if not has_region_access(db, user, payload.area_code):
+        raise HTTPException(status_code=403, detail="Region access denied")
+
+    batch_id = str(uuid.uuid4())
+    batch = Batch(
+        batch_id=batch_id,
+        area_code=payload.area_code,
+        task_type=payload.task_type,
+        reporting_year=payload.reporting_year,
+        intake_method=payload.intake_method,
+        stage="Draft",
+    )
+    db.add(batch)
+
+    late_photos = db.execute(
+        select(UnmatchedPhoto).where(
+            UnmatchedPhoto.area_code == payload.area_code,
+            UnmatchedPhoto.reporting_year == payload.reporting_year,
+            UnmatchedPhoto.is_resolved.is_(True),
+            UnmatchedPhoto.matched_child_id.is_not(None),
+        )
+    ).scalars().all()
+
+    pulled_count = 0
+    for up in late_photos:
+        doc_id = str(uuid.uuid4())
+        std_name = (
+            f"{up.matched_child_id}_{payload.reporting_year}_{doc_id[:8]}"
+            f"{Path(up.storage_path).suffix.lower()}"
+        )
+        db.add(
+            DocumentPhoto(
+                doc_id=doc_id,
+                child_id=up.matched_child_id,
+                reporting_year=payload.reporting_year,
+                doc_type="photo_verification",
+                original_filename=up.original_filename,
+                standardized_filename=std_name,
+                storage_path=up.storage_path,
+                revision_number=1,
+                is_active_revision=True,
+                batch_id=batch_id,
+                match_status="confirmed",
+            )
+        )
+        db.delete(up)
+        pulled_count += 1
+
+    audit(db, user.user_id, "BATCH_CREATED", "batch", batch_id, f"pulled_late={pulled_count}")
+    db.commit()
+    return {"batch_id": batch_id, "stage": batch.stage, "pulled_late_photos": pulled_count}
+
+
+@app.post("/batches/{batch_id}/documents")
+async def upload_document(
+    batch_id: str,
+    doc_type: str = Form(...),
+    file: UploadFile = File(...),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"organizer"})
+    batch = db.execute(select(Batch).where(Batch.batch_id == batch_id)).scalar_one_or_none()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if not has_region_access(db, user, batch.area_code):
+        raise HTTPException(status_code=403, detail="Region access denied")
+    if batch.stage != "Draft":
+        raise HTTPException(status_code=422, detail="Documents can only be uploaded to a Draft batch")
+
+    if idempotency_key:
+        existing = db.execute(
+            select(DocumentPhoto).where(DocumentPhoto.idempotency_key == idempotency_key)
+        ).scalar_one_or_none()
+        if existing:
+            return {
+                "doc_id": existing.doc_id,
+                "status": "idempotent_replay",
+                "match_status": existing.match_status,
+            }
+
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=422, detail="Unsupported file type")
+
+    staged_file = STAGING_DIR / f"{uuid.uuid4()}{ext}"
+    hasher = hashlib.sha256()
+    total_bytes = 0
+
+    try:
+        with staged_file.open("wb") as out:
+            while chunk := await file.read(1024 * 256):
+                total_bytes += len(chunk)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=422, detail="File exceeds size limit")
+                hasher.update(chunk)
+                out.write(chunk)
+
+        if ext != ".pdf":
+            with Image.open(staged_file) as im:
+                im.verify()
+
+        sha_hex = hasher.hexdigest()
+        proposed_child_id = propose_child_from_filename(db, file.filename or "", batch.area_code)
+        final_original_path = ORIGINALS_DIR / f"{uuid.uuid4()}{ext}"
+        shutil.move(str(staged_file), str(final_original_path))
+
+        if proposed_child_id:
+            doc_id = str(uuid.uuid4())
+            std_name = f"{proposed_child_id}_{batch.reporting_year}_{doc_type}_{doc_id[:8]}{ext}"
+            doc = DocumentPhoto(
+                doc_id=doc_id,
+                child_id=proposed_child_id,
+                reporting_year=batch.reporting_year,
+                doc_type=doc_type,
+                original_filename=file.filename or "unknown",
+                standardized_filename=std_name,
+                storage_path=str(final_original_path),
+                revision_number=1,
+                is_active_revision=True,
+                batch_id=batch.batch_id,
+                match_status="suggested",
+                idempotency_key=idempotency_key,
+                sha256_hash=sha_hex,
+            )
+            db.add(doc)
+            audit(
+                db,
+                user.user_id,
+                "DOC_UPLOADED_SUGGESTED",
+                "document_photo",
+                doc_id,
+                f"child={proposed_child_id}",
+            )
+            db.commit()
+            return {
+                "doc_id": doc_id,
+                "match_status": "suggested",
+                "suggested_child_id": proposed_child_id,
+            }
+
+        unmatched_id = str(uuid.uuid4())
+        db.add(
+            UnmatchedPhoto(
+                id=unmatched_id,
+                original_filename=file.filename or "unknown",
+                storage_path=str(final_original_path),
+                area_code=batch.area_code,
+                reporting_year=batch.reporting_year,
+                reason="No matching child ID in filename for region",
+                uploaded_by=user.user_id,
+                is_resolved=False,
+            )
+        )
+        audit(db, user.user_id, "PHOTO_UNMATCHED_QUEUED", "unmatched_photo", unmatched_id)
+        db.commit()
+        return {"unmatched_photo_id": unmatched_id, "match_status": "unmatched"}
+
+    except Exception:
+        if staged_file.exists():
+            staged_file.unlink(missing_ok=True)
+        db.rollback()
+        raise
+
+
+@app.post("/unmatched-photos/{photo_id}/match")
+def match_unmatched_photo(
+    photo_id: str,
+    payload: MatchUnmatchedRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"organizer"})
+    up = db.execute(select(UnmatchedPhoto).where(UnmatchedPhoto.id == photo_id)).scalar_one_or_none()
+    if not up:
+        raise HTTPException(status_code=404, detail="Unmatched photo not found")
+    if not has_region_access(db, user, up.area_code):
+        raise HTTPException(status_code=403, detail="Region access denied")
+
+    child = db.execute(select(Child).where(Child.child_id == payload.child_id)).scalar_one_or_none()
+    if not child:
+        raise HTTPException(status_code=404, detail="Child not found")
+
+    up.matched_child_id = child.child_id
+    up.is_resolved = True
+    audit(
+        db,
+        user.user_id,
+        "LATE_PHOTO_MATCHED",
+        "unmatched_photo",
+        photo_id,
+        f"child={child.child_id}",
+    )
+    db.commit()
+    return {"unmatched_photo_id": photo_id, "matched_child_id": child.child_id, "is_resolved": True}
+
+
+@app.post("/batches/{batch_id}/confirm")
+def confirm_batch(
+    batch_id: str,
+    payload: ConfirmBatchRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"organizer"})
+    batch = db.execute(
+        select(Batch).where(Batch.batch_id == batch_id).with_for_update()
+    ).scalar_one_or_none()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if not has_region_access(db, user, batch.area_code):
+        raise HTTPException(status_code=403, detail="Region access denied")
+    if batch.stage != "Draft":
+        raise HTTPException(status_code=409, detail="Only Draft batches can be confirmed")
+
+    docs = db.execute(select(DocumentPhoto).where(DocumentPhoto.batch_id == batch_id)).scalars().all()
+    if not docs:
+        raise HTTPException(status_code=422, detail="Batch requires at least one matched document before confirmation")
+
+    unconfirmed = [d for d in docs if d.match_status != "confirmed"]
+    if unconfirmed and not payload.acknowledge_issues:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{len(unconfirmed)} document(s) are not yet confirmed; acknowledge issues to proceed",
+        )
+
+    batch_org_dir = ORGANIZED_DIR / batch.area_code / str(batch.reporting_year) / batch.batch_id
+    batch_org_dir.mkdir(parents=True, exist_ok=True)
+    for d in docs:
+        d.match_status = "confirmed"
+        src = Path(d.storage_path)
+        if src.exists():
+            shutil.copy2(str(src), str(batch_org_dir / d.standardized_filename))
+
+    batch.stage = "Confirmed"
+    batch.issues_acknowledged = payload.acknowledge_issues or not unconfirmed
+    batch.confirmed_at = datetime.utcnow()
+    audit(db, user.user_id, "BATCH_CONFIRMED", "batch", batch_id, f"docs={len(docs)}")
+    db.commit()
+    return {"batch_id": batch_id, "stage": batch.stage, "confirmed_docs": len(docs)}
+
+
+@app.post("/batches/{batch_id}/distribute")
+def distribute_batch(
+    batch_id: str,
+    payload: DistributeBatchRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"organizer"})
+    batch = db.execute(
+        select(Batch).where(Batch.batch_id == batch_id).with_for_update()
+    ).scalar_one_or_none()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if not has_region_access(db, user, batch.area_code):
+        raise HTTPException(status_code=403, detail="Region access denied")
+    if batch.stage != "Confirmed":
+        raise HTTPException(status_code=409, detail="Batch must be Confirmed and can only be distributed once")
+
+    employee = db.execute(select(User).where(User.user_id == payload.employee_user_id)).scalar_one_or_none()
+    if not employee or not employee.is_active or employee.role != "employee":
+        raise HTTPException(status_code=422, detail="Target user must be an active regional employee")
+    if not has_region_access(db, employee, batch.area_code):
+        raise HTTPException(status_code=422, detail="Employee is not assigned to batch region")
+
+    docs = db.execute(select(DocumentPhoto).where(DocumentPhoto.batch_id == batch_id)).scalars().all()
+    ordered_children = sorted({d.child_id for d in docs if d.child_id})
+    if not ordered_children:
+        raise HTTPException(status_code=422, detail="No children found in batch")
+
+    for idx, cid in enumerate(ordered_children, start=1):
+        db.add(
+            BatchChild(
+                batch_child_id=str(uuid.uuid4()),
+                batch_id=batch.batch_id,
+                child_id=cid,
+                sort_order=idx,
+                work_state="Pending",
+            )
+        )
+
+    batch.stage = "Distributed"
+    batch.work_status = "Not Started"
+    batch.assigned_user_id = employee.user_id
+    batch.distributed_at = datetime.utcnow()
+
+    db.add(
+        Notification(
+            notification_id=str(uuid.uuid4()),
+            recipient_user_id=employee.user_id,
+            message=(
+                f"Batch {batch.batch_id[:8]} ({batch.area_code}, {batch.reporting_year}) "
+                f"assigned with {len(ordered_children)} children."
+            ),
+        )
+    )
+    audit(
+        db,
+        user.user_id,
+        "BATCH_DISTRIBUTED",
+        "batch",
+        batch_id,
+        f"employee={employee.user_id}",
+    )
+    db.commit()
+    return {
+        "batch_id": batch_id,
+        "stage": batch.stage,
+        "work_status": batch.work_status,
+        "assigned_user_id": employee.user_id,
+        "child_count": len(ordered_children),
+    }
+
+
+@app.get("/employee/batches/{batch_id}/next-child")
+def get_next_child(
+    batch_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"employee"})
+    batch = db.execute(
+        select(Batch).where(Batch.batch_id == batch_id).with_for_update()
+    ).scalar_one_or_none()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if batch.assigned_user_id != user.user_id and not has_region_access(db, user, batch.area_code):
+        raise HTTPException(status_code=403, detail="Not authorized for this batch")
+    if batch.stage != "Distributed":
+        raise HTTPException(status_code=422, detail="Batch is not active for work")
+
+    if batch.work_status == "Not Started":
+        batch.work_status = "In Progress"
+
+    next_item = db.execute(
+        select(BatchChild)
+        .where(BatchChild.batch_id == batch_id, BatchChild.work_state == "Pending")
+        .order_by(BatchChild.sort_order.asc())
+    ).scalars().first()
+
+    if not next_item:
+        db.commit()
+        return {"completed_all_children": True, "next_child": None}
+
+    docs = db.execute(
+        select(DocumentPhoto).where(
+            DocumentPhoto.batch_id == batch_id,
+            DocumentPhoto.child_id == next_item.child_id,
+            DocumentPhoto.is_active_revision.is_(True),
+        )
+    ).scalars().all()
+
+    db.commit()
+    return {
+        "batch_child_id": next_item.batch_child_id,
+        "child_id": next_item.child_id,
+        "documents": [
+            {
+                "doc_id": d.doc_id,
+                "doc_type": d.doc_type,
+                "standardized_filename": d.standardized_filename,
+                "preview_url": f"/files/{d.doc_id}/preview?size=600",
+            }
+            for d in docs
+        ],
+    }
+
+
+@app.post("/employee/batch-children/{batch_child_id}/finish")
+def finish_child(
+    batch_child_id: str,
+    payload: FinishChildRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"employee"})
+    item = db.execute(
+        select(BatchChild).where(BatchChild.batch_child_id == batch_child_id).with_for_update()
+    ).scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=404, detail="Batch child item not found")
+    if item.work_state != "Pending":
+        raise HTTPException(status_code=409, detail="Child item has already been processed; refresh queue")
+
+    outcome = payload.outcome.lower()
+    if outcome == "done":
+        item.work_state = "Done"
+    elif outcome == "failed":
+        if not payload.failure_reason:
+            raise HTTPException(status_code=422, detail="Failure reason is required when marking Failed")
+        item.work_state = "Failed"
+        item.failure_reason = payload.failure_reason
+    else:
+        raise HTTPException(status_code=422, detail="Outcome must be 'done' or 'failed'")
+
+    item.processed_by = user.user_id
+    item.processed_at = datetime.utcnow()
+    audit(
+        db,
+        user.user_id,
+        f"CHILD_{item.work_state.upper()}",
+        "batch_child",
+        item.batch_child_id,
+        f"child={item.child_id}",
+    )
+    db.commit()
+    return {"batch_child_id": item.batch_child_id, "work_state": item.work_state}
+
+
+@app.get("/files/{doc_id}/preview")
+def get_preview(
+    doc_id: str,
+    size: int = 240,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if size not in {160, 240, 600, 1024}:
+        raise HTTPException(status_code=422, detail="Invalid preview size")
+    doc = db.execute(select(DocumentPhoto).where(DocumentPhoto.doc_id == doc_id)).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    child = db.execute(select(Child).where(Child.child_id == doc.child_id)).scalar_one_or_none()
+    area = db.execute(select(RegionArea).where(RegionArea.id == child.area_id)).scalar_one_or_none() if child else None
+    if area and not has_region_access(db, user, area.area_code):
+        raise HTTPException(status_code=403, detail="Region access denied")
+
+    preview_path = build_preview(Path(doc.storage_path), doc.doc_id, size)
+    return FileResponse(path=str(preview_path), media_type="image/jpeg")

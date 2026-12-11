@@ -1,0 +1,113 @@
+-- 1. Harden users table for auth, lockout, and forced password reset
+ALTER TABLE public.users
+    ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP WITHOUT TIME ZONE,
+    ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- 2. Server-side sessions
+CREATE TABLE IF NOT EXISTS public.sessions (
+    session_token VARCHAR(128) PRIMARY KEY,
+    user_id VARCHAR(36) NOT NULL REFERENCES public.users(user_id),
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+    last_seen_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+    revoked_at TIMESTAMP WITHOUT TIME ZONE
+);
+CREATE INDEX IF NOT EXISTS ix_sessions_user_id ON public.sessions(user_id);
+
+-- 3. Batches (organizer stage + employee work status + check constraint)
+CREATE TABLE IF NOT EXISTS public.batches (
+    batch_id VARCHAR(36) PRIMARY KEY,
+    region_area_id INTEGER NOT NULL REFERENCES public.region_areas(id),
+    task_type VARCHAR(50) NOT NULL,
+    reporting_year INTEGER NOT NULL,
+    intake_method VARCHAR(30) NOT NULL,
+    stage VARCHAR(20) NOT NULL DEFAULT 'Draft',
+    work_status VARCHAR(20),
+    assigned_user_id VARCHAR(36) REFERENCES public.users(user_id),
+    issues_acknowledged BOOLEAN NOT NULL DEFAULT FALSE,
+    confirmed_at TIMESTAMP WITHOUT TIME ZONE,
+    distributed_at TIMESTAMP WITHOUT TIME ZONE,
+    completed_at TIMESTAMP WITHOUT TIME ZONE,
+    completed_by VARCHAR(36) REFERENCES public.users(user_id),
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_batch_stage_values
+        CHECK (stage IN ('Draft', 'Confirmed', 'Distributed')),
+    CONSTRAINT chk_batch_work_status_values
+        CHECK (work_status IS NULL OR work_status IN ('Not Started', 'In Progress', 'Completed')),
+    CONSTRAINT chk_batch_stage_work_consistency
+        CHECK (
+            (stage = 'Draft' AND assigned_user_id IS NULL AND work_status IS NULL)
+            OR (stage = 'Confirmed' AND work_status IS NULL)
+            OR (stage = 'Distributed' AND assigned_user_id IS NOT NULL AND work_status IS NOT NULL)
+        )
+);
+CREATE INDEX IF NOT EXISTS ix_batches_area_stage_status
+    ON public.batches(area_code, stage, work_status);
+
+-- 4. Child items inside a distributed batch
+CREATE TABLE IF NOT EXISTS public.batch_children (
+    batch_child_id VARCHAR(36) PRIMARY KEY,
+    batch_id VARCHAR(36) NOT NULL REFERENCES public.batches(batch_id) ON DELETE CASCADE,
+    child_id VARCHAR(30) NOT NULL REFERENCES public.children(child_id),
+    sort_order INTEGER NOT NULL,
+    work_state VARCHAR(20) NOT NULL DEFAULT 'Pending',
+    failure_reason TEXT,
+    processed_by VARCHAR(36) REFERENCES public.users(user_id),
+    processed_at TIMESTAMP WITHOUT TIME ZONE,
+    CONSTRAINT uq_batch_child UNIQUE (batch_id, child_id),
+    CONSTRAINT chk_batch_child_state CHECK (work_state IN ('Pending', 'Done', 'Failed'))
+);
+
+-- 5. Extend document_photos for idempotency, integrity hash, matching state, and batch link
+ALTER TABLE public.document_photos
+    ADD COLUMN IF NOT EXISTS batch_id VARCHAR(36) REFERENCES public.batches(batch_id),
+    ADD COLUMN IF NOT EXISTS match_status VARCHAR(20) NOT NULL DEFAULT 'unassociated',
+    ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100) UNIQUE,
+    ADD COLUMN IF NOT EXISTS sha256_hash VARCHAR(64);
+
+CREATE INDEX IF NOT EXISTS ix_document_photos_batch_child_year
+    ON public.document_photos(batch_id, child_id, reporting_year);
+
+-- 6. Optional region coverage assignments for employees
+CREATE TABLE IF NOT EXISTS public.region_coverage (
+    coverage_id VARCHAR(36) PRIMARY KEY,
+    user_id VARCHAR(36) NOT NULL REFERENCES public.users(user_id),
+    region_area_id INTEGER NOT NULL REFERENCES public.region_areas(id),
+    starts_on DATE NOT NULL,
+    ends_on DATE NOT NULL,
+    CONSTRAINT chk_coverage_dates CHECK (ends_on >= starts_on)
+);
+
+-- 7. Append-only audit log and notifications
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+    audit_id BIGSERIAL PRIMARY KEY,
+    actor_user_id VARCHAR(36) REFERENCES public.users(user_id),
+    action VARCHAR(80) NOT NULL,
+    entity_type VARCHAR(50) NOT NULL,
+    entity_id VARCHAR(64) NOT NULL,
+    details_json TEXT,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.notifications (
+    notification_id VARCHAR(36) PRIMARY KEY,
+    recipient_user_id VARCHAR(36) NOT NULL REFERENCES public.users(user_id),
+    message TEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+-- Enforce append-only behavior on audit_logs
+CREATE OR REPLACE FUNCTION public.prevent_audit_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_logs is append-only; % is not permitted', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_audit_logs_no_update_delete ON public.audit_logs;
+CREATE TRIGGER trg_audit_logs_no_update_delete
+BEFORE UPDATE OR DELETE ON public.audit_logs
+FOR EACH ROW EXECUTE FUNCTION public.prevent_audit_mutation();

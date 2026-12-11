@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+
+
+class CRMSApiError(RuntimeError):
+    def __init__(self, status_code: int, detail: Any):
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(f"HTTP {status_code}: {detail}")
+
+
+@dataclass
+class SessionInfo:
+    session_token: str
+    user_id: str
+    username: str
+    full_name: str
+    role: str
+    assigned_cluster: Optional[str]
+
+
+class CRMSServiceClient:
+    def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout: float = 30.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
+        self._token: Optional[str] = None
+        self.session: Optional[SessionInfo] = None
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _headers(self, extra: Optional[dict[str, str]] = None) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+        json: Optional[dict[str, Any]] = None,
+        data: Optional[dict[str, Any]] = None,
+        files: Optional[dict[str, Any]] = None,
+        headers: Optional[dict[str, str]] = None,
+    ) -> httpx.Response:
+        resp = self._client.request(
+            method,
+            path,
+            params=params,
+            json=json,
+            data=data,
+            files=files,
+            headers=self._headers(headers),
+        )
+        if resp.status_code >= 400:
+            try:
+                detail: Any = resp.json()
+            except ValueError:
+                detail = resp.text
+            raise CRMSApiError(resp.status_code, detail)
+        return resp
+
+    # --- Health & Session ---
+
+    def health(self) -> dict[str, Any]:
+        return self._request("GET", "/health").json()
+
+    def login(self, username: str, password: str) -> SessionInfo:
+        data = self._request("POST", "/session/login", json={"username": username, "password": password}).json()
+        self._token = data["session_token"]
+        info = SessionInfo(
+            session_token=data["session_token"],
+            user_id=data.get("user_id", ""),
+            username=data.get("username", username),
+            full_name=data.get("full_name", username),
+            role=data.get("role", ""),
+            assigned_cluster=data.get("assigned_cluster"),
+        )
+        self.session = info
+        return info
+
+    def logout(self) -> None:
+        if self._token:
+            try:
+                self._request("POST", "/session/logout")
+            finally:
+                self._token = None
+                self.session = None
+
+    # --- Organizer Workflow ---
+
+    def create_batch(
+        self,
+        area_code: str,
+        task_type: str,
+        reporting_year: int,
+        intake_method: str = "folder",
+    ) -> dict[str, Any]:
+        payload = {
+            "area_code": area_code,
+            "task_type": task_type,
+            "reporting_year": reporting_year,
+            "intake_method": intake_method,
+        }
+        return self._request("POST", "/batches", json=payload).json()
+
+    def upload_document(
+        self,
+        batch_id: str,
+        file_path: str | Path,
+        doc_type: str,
+        idempotency_key: Optional[str] = None,
+    ) -> dict[str, Any]:
+        path = Path(file_path)
+        key = idempotency_key or str(uuid.uuid4())
+        with path.open("rb") as f:
+            resp = self._request(
+                "POST",
+                f"/batches/{batch_id}/documents",
+                data={"doc_type": doc_type},
+                files={"file": (path.name, f)},
+                headers={"Idempotency-Key": key},
+            )
+        return resp.json()
+
+    def confirm_batch(self, batch_id: str, acknowledge_issues: bool = True) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/batches/{batch_id}/confirm",
+            json={"acknowledge_issues": acknowledge_issues},
+        ).json()
+
+    def distribute_batch(self, batch_id: str, employee_user_id: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/batches/{batch_id}/distribute",
+            json={"employee_user_id": employee_user_id},
+        ).json()
+
+    # --- Employee Workflow & Previews ---
+
+    def get_next_child(self, batch_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/employee/batches/{batch_id}/next-child").json()
+
+    def get_preview_bytes(self, doc_id: str, size: int = 600) -> bytes:
+        return self._request("GET", f"/files/{doc_id}/preview", params={"size": size}).content
+
+    def finish_child(self, batch_child_id: str, outcome: str = "done", notes: Optional[str] = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"outcome": outcome}
+        if notes is not None:
+            payload["notes"] = notes
+        return self._request("POST", f"/employee/batch-children/{batch_child_id}/finish", json=payload).json()

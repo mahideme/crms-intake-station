@@ -1,0 +1,34 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# Environment & local secrets
+.env
+*.local
+
+# Local CRMS data, thumbnails, manifests, and temp OCR files
+C:\CRMS_Data/
+_crms_ocr_tmp.png
+*.jpg
+*.jpeg
+*.png
+*.tif
+*.tiff
+*.bmp
+*.webp
+*.pdf
+*.xlsx
+*.xls
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
