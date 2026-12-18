@@ -398,6 +398,8 @@ class CRMSIntakeStationWindow(QMainWindow):
         return self._storage_root() / "drafts" / "intake_draft.json"
 
     def _save_draft(self) -> None:
+        if not getattr(self, "_draft_restored", False):
+            return  # building the window refreshes counters; saving then would wipe the saved draft
         try:
             intake_sync.save_draft(
                 self._draft_path(), self.active_batch_id, self.intake_items, self.failed_items, self.paired_records
@@ -409,8 +411,11 @@ class CRMSIntakeStationWindow(QMainWindow):
         try:
             draft = intake_sync.load_draft(self._draft_path(), IntakeItem, PairedChildRecord)
         except (OSError, ValueError, TypeError) as exc:
-            QMessageBox.warning(self, "Intake Draft", f"The saved intake draft couldn't be read:\n{exc}")
-            return
+            bad = self._draft_path().with_name(f"intake_draft.unreadable-{datetime.now():%Y%m%d_%H%M%S}.json")
+            self._draft_path().replace(bad)
+            QMessageBox.warning(self, "Intake Draft", f"Unreadable intake draft kept as\n{bad}\n\n{exc}")
+            draft = None
+        self._draft_restored = True
         if not draft:
             return
         self.active_batch_id = draft["active_batch_id"]
