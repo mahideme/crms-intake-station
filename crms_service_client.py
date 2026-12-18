@@ -134,7 +134,14 @@ class CRMSServiceClient:
             )
         return resp.json()
 
-    def confirm_batch(self, batch_id: str, acknowledge_issues: bool = True) -> dict[str, Any]:
+    def confirm_document(self, doc_id: str, child_id: Optional[str] = None) -> dict[str, Any]:
+        """Confirm one suggested document after a person has checked the child it is linked to."""
+        payload: dict[str, Any] = {}
+        if child_id is not None:
+            payload["child_id"] = child_id
+        return self._request("POST", f"/documents/{doc_id}/confirm", json=payload).json()
+
+    def confirm_batch(self, batch_id: str, acknowledge_issues: bool = False) -> dict[str, Any]:
         return self._request(
             "POST",
             f"/batches/{batch_id}/confirm",

@@ -67,10 +67,14 @@ with httpx.Client(base_url=BASE_URL, timeout=15.0) as client:
     upload_data = u.json()
     doc_id = upload_data.get("doc_id")
 
+    if doc_id:
+        cd = client.post(f"/documents/{doc_id}/confirm", headers=org_headers, json={})
+        cd.raise_for_status()
+
     c = client.post(
         f"/batches/{batch_id}/confirm",
         headers=org_headers,
-        json={"acknowledge_issues": True},
+        json={"acknowledge_issues": False},
     )
     c.raise_for_status()
 

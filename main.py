@@ -2,9 +2,10 @@ import os
 from dotenv import load_dotenv
 
 load_dotenv()
+import enum
 import hashlib
 import hmac
-import os
+import re
 import secrets
 import shutil
 import uuid
@@ -190,6 +191,54 @@ class Notification(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class DocType(str, enum.Enum):
+    """Document categories the API accepts. Add a value here to allow a new one."""
+
+    PHOTO_VERIFICATION = "photo_verification"
+    CHILD_PHOTO = "child_photo"
+    APPLICATION_FORM = "application_form"
+    ACCOUNT_BOOK = "account_book"
+    EDUCATION_INFO = "education_info"
+
+
+class TaskType(str, enum.Enum):
+    DOCUMENT_INTAKE = "document_intake"
+    PHOTO_VERIFICATION = "photo_verification"
+
+
+class IntakeMethod(str, enum.Enum):
+    FOLDER = "folder"
+    SCANNER = "scanner"
+    USB_SD = "usb_sd"
+
+
+_SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+
+
+def safe_component(value: str, what: str) -> str:
+    """Return value if it is safe to use as one file or folder name, else refuse.
+
+    Only letters, digits, '_' and '-' are allowed, so no separators, no '..',
+    no drive letters and nothing Windows treats specially.
+    """
+    if (
+        not isinstance(value, str)
+        or not _SAFE_COMPONENT.fullmatch(value)
+        or value.upper() in _WINDOWS_RESERVED
+    ):
+        raise HTTPException(status_code=422, detail=f"Unsafe {what} for a file name")
+    return value
+
+
+def path_inside(base: Path, *parts: str) -> Path:
+    """Join parts onto base and refuse any result that escapes base."""
+    target = base.joinpath(*parts).resolve()
+    if not target.is_relative_to(base.resolve()):
+        raise HTTPException(status_code=422, detail="Refusing a path outside the storage folder")
+    return target
+
+
 def hash_password(password: str, iterations: int = 200_000) -> str:
     salt = secrets.token_hex(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
@@ -290,9 +339,9 @@ class LoginRequest(BaseModel):
 
 class CreateBatchRequest(BaseModel):
     area_code: str
-    task_type: str
+    task_type: TaskType
     reporting_year: int
-    intake_method: str
+    intake_method: IntakeMethod
 
 
 class ConfirmBatchRequest(BaseModel):
@@ -305,7 +354,12 @@ class DistributeBatchRequest(BaseModel):
 
 class MatchUnmatchedRequest(BaseModel):
     child_id: str
-    doc_type: str = "photo_verification"
+    doc_type: DocType = DocType.PHOTO_VERIFICATION
+
+
+class ConfirmDocumentRequest(BaseModel):
+    # Optional correction: confirm the document for a different child of the same region.
+    child_id: Optional[str] = None
 
 
 class FinishChildRequest(BaseModel):
@@ -424,9 +478,9 @@ def create_draft_batch(
     batch = Batch(
         batch_id=batch_id,
         area_code=payload.area_code,
-        task_type=payload.task_type,
+        task_type=payload.task_type.value,
         reporting_year=payload.reporting_year,
-        intake_method=payload.intake_method,
+        intake_method=payload.intake_method.value,
         stage="Draft",
     )
     db.add(batch)
@@ -444,7 +498,7 @@ def create_draft_batch(
     for up in late_photos:
         doc_id = str(uuid.uuid4())
         std_name = (
-            f"{up.matched_child_id}_{payload.reporting_year}_{doc_id[:8]}"
+            f"{safe_component(up.matched_child_id, 'child ID')}_{payload.reporting_year}_{doc_id[:8]}"
             f"{Path(up.storage_path).suffix.lower()}"
         )
         db.add(
@@ -473,7 +527,7 @@ def create_draft_batch(
 @app.post("/batches/{batch_id}/documents")
 async def upload_document(
     batch_id: str,
-    doc_type: str = Form(...),
+    doc_type: DocType = Form(...),
     file: UploadFile = File(...),
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     user: User = Depends(get_current_user),
@@ -527,12 +581,15 @@ async def upload_document(
 
         if proposed_child_id:
             doc_id = str(uuid.uuid4())
-            std_name = f"{proposed_child_id}_{batch.reporting_year}_{doc_type}_{doc_id[:8]}{ext}"
+            std_name = (
+                f"{safe_component(proposed_child_id, 'child ID')}_{batch.reporting_year}"
+                f"_{doc_type.value}_{doc_id[:8]}{ext}"
+            )
             doc = DocumentPhoto(
                 doc_id=doc_id,
                 child_id=proposed_child_id,
                 reporting_year=batch.reporting_year,
-                doc_type=doc_type,
+                doc_type=doc_type.value,
                 original_filename=file.filename or "unknown",
                 standardized_filename=std_name,
                 storage_path=str(final_original_path),
@@ -629,6 +686,58 @@ def match_unmatched_photo(
     return {"unmatched_photo_id": photo_id, "matched_child_id": child.child_id, "is_resolved": True}
 
 
+@app.post("/documents/{doc_id}/confirm")
+def confirm_document(
+    doc_id: str,
+    payload: ConfirmDocumentRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Confirm one suggested document-to-child link, after a person has checked it."""
+    require_role(user, {"organizer"})
+    doc = db.execute(
+        select(DocumentPhoto).where(DocumentPhoto.doc_id == doc_id).with_for_update()
+    ).scalar_one_or_none()
+    if not doc or not doc.batch_id:
+        raise HTTPException(status_code=404, detail="Document not found")
+    batch = db.execute(select(Batch).where(Batch.batch_id == doc.batch_id)).scalar_one_or_none()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if not has_region_access(db, user, batch.area_code):
+        raise HTTPException(status_code=403, detail="Region access denied")
+    if batch.stage != "Draft":
+        raise HTTPException(status_code=409, detail="Documents can only be confirmed while the batch is a Draft")
+    if doc.match_status == "confirmed" and not payload.child_id:
+        return {"doc_id": doc.doc_id, "child_id": doc.child_id, "match_status": doc.match_status}
+
+    previous_child = doc.child_id
+    if payload.child_id and payload.child_id != doc.child_id:
+        child = db.execute(select(Child).where(Child.child_id == payload.child_id)).scalar_one_or_none()
+        if not child:
+            raise HTTPException(status_code=404, detail="Child not found")
+        area = db.execute(select(RegionArea).where(RegionArea.id == child.area_id)).scalar_one_or_none()
+        if not area or area.area_code != batch.area_code:
+            raise HTTPException(status_code=403, detail="Child belongs to a different region than the batch")
+        doc.child_id = child.child_id
+        doc.standardized_filename = (
+            f"{safe_component(child.child_id, 'child ID')}_{doc.reporting_year}"
+            f"_{safe_component(doc.doc_type, 'document type')}_{doc.doc_id[:8]}"
+            f"{Path(doc.standardized_filename).suffix.lower()}"
+        )
+
+    doc.match_status = "confirmed"
+    audit(
+        db,
+        user.user_id,
+        "DOC_CONFIRMED",
+        "document_photo",
+        doc.doc_id,
+        f"child={doc.child_id} previous_child={previous_child}",
+    )
+    db.commit()
+    return {"doc_id": doc.doc_id, "child_id": doc.child_id, "match_status": doc.match_status}
+
+
 @app.post("/batches/{batch_id}/confirm")
 def confirm_batch(
     batch_id: str,
@@ -648,30 +757,49 @@ def confirm_batch(
         raise HTTPException(status_code=409, detail="Only Draft batches can be confirmed")
 
     docs = db.execute(select(DocumentPhoto).where(DocumentPhoto.batch_id == batch_id)).scalars().all()
-    if not docs:
-        raise HTTPException(status_code=422, detail="Batch requires at least one matched document before confirmation")
-
+    confirmed = [d for d in docs if d.match_status == "confirmed"]
     unconfirmed = [d for d in docs if d.match_status != "confirmed"]
+    if not confirmed:
+        raise HTTPException(
+            status_code=422,
+            detail="Batch needs at least one document confirmed one by one before the batch can be confirmed",
+        )
     if unconfirmed and not payload.acknowledge_issues:
         raise HTTPException(
             status_code=422,
-            detail=f"{len(unconfirmed)} document(s) are not yet confirmed; acknowledge issues to proceed",
+            detail=f"{len(unconfirmed)} document(s) are not yet confirmed; acknowledge issues to proceed without them",
         )
 
-    batch_org_dir = ORGANIZED_DIR / batch.area_code / str(batch.reporting_year) / batch.batch_id
+    # Acknowledging issues never turns a suggestion into a confirmed link. Unconfirmed
+    # documents keep their status, are not copied to the organized folder, and are
+    # not handed to employees (see distribute_batch and get_next_child).
+    area_dir = safe_component(batch.area_code, "area code")
+    batch_org_dir = path_inside(ORGANIZED_DIR, area_dir, str(batch.reporting_year), batch.batch_id)
     batch_org_dir.mkdir(parents=True, exist_ok=True)
-    for d in docs:
-        d.match_status = "confirmed"
+    for d in confirmed:
         src = Path(d.storage_path)
         if src.exists():
-            shutil.copy2(str(src), str(batch_org_dir / d.standardized_filename))
+            dest = path_inside(batch_org_dir, d.standardized_filename)
+            shutil.copy2(str(src), str(dest))
 
     batch.stage = "Confirmed"
     batch.issues_acknowledged = payload.acknowledge_issues or not unconfirmed
     batch.confirmed_at = datetime.utcnow()
-    audit(db, user.user_id, "BATCH_CONFIRMED", "batch", batch_id, f"docs={len(docs)}")
+    audit(
+        db,
+        user.user_id,
+        "BATCH_CONFIRMED",
+        "batch",
+        batch_id,
+        f"confirmed_docs={len(confirmed)} left_unconfirmed={len(unconfirmed)}",
+    )
     db.commit()
-    return {"batch_id": batch_id, "stage": batch.stage, "confirmed_docs": len(docs)}
+    return {
+        "batch_id": batch_id,
+        "stage": batch.stage,
+        "confirmed_docs": len(confirmed),
+        "unconfirmed_docs": len(unconfirmed),
+    }
 
 
 @app.post("/batches/{batch_id}/distribute")
@@ -698,7 +826,11 @@ def distribute_batch(
     if not has_region_access(db, employee, batch.area_code):
         raise HTTPException(status_code=422, detail="Employee is not assigned to batch region")
 
-    docs = db.execute(select(DocumentPhoto).where(DocumentPhoto.batch_id == batch_id)).scalars().all()
+    docs = db.execute(
+        select(DocumentPhoto).where(
+            DocumentPhoto.batch_id == batch_id, DocumentPhoto.match_status == "confirmed"
+        )
+    ).scalars().all()
     ordered_children = sorted({d.child_id for d in docs if d.child_id})
     if not ordered_children:
         raise HTTPException(status_code=422, detail="No children found in batch")
@@ -782,6 +914,7 @@ def get_next_child(
             DocumentPhoto.batch_id == batch_id,
             DocumentPhoto.child_id == next_item.child_id,
             DocumentPhoto.is_active_revision.is_(True),
+            DocumentPhoto.match_status == "confirmed",
         )
     ).scalars().all()
 
