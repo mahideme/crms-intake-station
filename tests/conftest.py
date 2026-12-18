@@ -28,6 +28,8 @@ import psycopg  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_SQL = REPO_ROOT / "migrate_crms.sql"
+APP_ROLE_SQL = REPO_ROOT / "create_app_role.sql"
+APP_ROLE_TEST_PASSWORD = "crms-app-test-only"
 
 
 def libpq_url(url: str) -> str:
@@ -50,3 +52,19 @@ def reset_database() -> None:
 def fresh_db():
     reset_database()
     yield
+
+
+def apply_app_role() -> None:
+    with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:
+        conn.execute(APP_ROLE_SQL.read_text(encoding="utf-8"))
+        conn.execute(f"ALTER ROLE crms_app PASSWORD '{APP_ROLE_TEST_PASSWORD}'")
+
+
+def app_role_url(driver: str = "postgresql+psycopg") -> str:
+    """TEST_DB_URL with the user and password swapped for crms_app."""
+    from sqlalchemy.engine import make_url
+
+    url = make_url(TEST_DB_URL).set(
+        drivername=driver, username="crms_app", password=APP_ROLE_TEST_PASSWORD
+    )
+    return url.render_as_string(hide_password=False)
