@@ -32,7 +32,7 @@ def login_headers(db, user_id):
     token = secrets.token_urlsafe(32)
     db.add(
         main.SessionRecord(
-            session_token=token,
+            session_token=main.hash_session_token(token),
             user_id=user_id,
             expires_at=datetime.utcnow() + timedelta(hours=1),
         )
