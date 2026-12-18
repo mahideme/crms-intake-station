@@ -121,3 +121,13 @@ def test_version_check_rejects_old_pg_dump(monkeypatch):
     monkeypatch.setattr(crms_backup, "_run", lambda cmd: "pg_dump (PostgreSQL) 9.6.1\n")
     with pytest.raises(RuntimeError, match="pg_dump is version 9"):
         crms_backup._check_versions("pg_dump", TEST_DB_URL, "pg_dump", newer_ok=True)
+
+
+def test_some_photos_disappearing_is_reported(setup, capsys):
+    storage, dest = setup
+    assert _backup(storage, dest) == 0
+    (storage / "originals" / "a.jpg").unlink()
+    assert _backup(storage, dest) == 1
+    out = capsys.readouterr().out
+    assert "photo gone from the store since the last backup: originals/a.jpg" in out
+    assert (dest / "photos" / "originals" / "a.jpg").read_bytes() == b"photo-a"

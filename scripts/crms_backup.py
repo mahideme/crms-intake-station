@@ -145,6 +145,11 @@ def copy_photos(storage: Path, dest: Path, previous: dict[str, dict], stamp: str
                 if sha256_file(target) != digest:
                     raise RuntimeError(f"Copy of {rel} doesn't match the original")
             manifest[rel] = {"sha256": digest, "size": size}
+    gone = sorted(rel for rel in previous if rel not in manifest)
+    for rel in gone[:20]:
+        notes.append(f"photo gone from the store since the last backup: {rel} (backup copy kept)")
+    if len(gone) > 20:
+        notes.append(f"... and {len(gone) - 20} more photos gone from the store (backup copies kept)")
     return manifest, notes
 
 
