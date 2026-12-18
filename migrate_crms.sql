@@ -1,3 +1,66 @@
+-- CRMS database setup.
+--
+-- Safe to run on an empty database (fresh install) and to re-run on an
+-- existing one: every statement is CREATE ... IF NOT EXISTS or
+-- ADD COLUMN IF NOT EXISTS. The tables and columns here must match the
+-- SQLAlchemy models in main.py; tests/test_schema.py checks that.
+--
+-- Run with:  psql -v ON_ERROR_STOP=1 -d crms_db -f migrate_crms.sql
+
+-- 0. Base tables the rest of the script builds on
+CREATE TABLE IF NOT EXISTS public.region_areas (
+    id SERIAL PRIMARY KEY,
+    macro_region VARCHAR(50) NOT NULL,
+    zone VARCHAR(100),
+    woreda VARCHAR(100),
+    area_code VARCHAR(10) NOT NULL UNIQUE,
+    is_active BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS public.users (
+    user_id VARCHAR(36) PRIMARY KEY,
+    username VARCHAR(50) NOT NULL UNIQUE,
+    full_name VARCHAR(100) NOT NULL,
+    role VARCHAR(30) NOT NULL,
+    assigned_cluster VARCHAR(50),
+    is_active BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS public.children (
+    child_id VARCHAR(30) PRIMARY KEY,
+    area_id INTEGER NOT NULL REFERENCES public.region_areas(id),
+    woreda VARCHAR(100),
+    kebele VARCHAR(100),
+    full_name VARCHAR(150) NOT NULL,
+    status VARCHAR(20)
+);
+
+CREATE TABLE IF NOT EXISTS public.document_photos (
+    doc_id VARCHAR(36) PRIMARY KEY,
+    child_id VARCHAR(30) NOT NULL REFERENCES public.children(child_id),
+    reporting_year INTEGER NOT NULL,
+    doc_type VARCHAR(30) NOT NULL,
+    original_filename VARCHAR(255) NOT NULL,
+    standardized_filename VARCHAR(255) NOT NULL,
+    storage_path VARCHAR(500) NOT NULL,
+    revision_number INTEGER DEFAULT 1,
+    is_active_revision BOOLEAN DEFAULT TRUE,
+    uploaded_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.unmatched_photos (
+    id VARCHAR(36) PRIMARY KEY,
+    original_filename VARCHAR(255) NOT NULL,
+    storage_path VARCHAR(500) NOT NULL,
+    area_code VARCHAR(20) NOT NULL,
+    reporting_year INTEGER NOT NULL,
+    reason VARCHAR(255),
+    uploaded_by VARCHAR(50),
+    uploaded_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+    is_resolved BOOLEAN DEFAULT FALSE,
+    matched_child_id VARCHAR(30)
+);
+
 -- 1. Harden users table for auth, lockout, and forced password reset
 ALTER TABLE public.users
     ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255),
@@ -19,7 +82,7 @@ CREATE INDEX IF NOT EXISTS ix_sessions_user_id ON public.sessions(user_id);
 -- 3. Batches (organizer stage + employee work status + check constraint)
 CREATE TABLE IF NOT EXISTS public.batches (
     batch_id VARCHAR(36) PRIMARY KEY,
-    region_area_id INTEGER NOT NULL REFERENCES public.region_areas(id),
+    area_code VARCHAR(10) NOT NULL REFERENCES public.region_areas(area_code),
     task_type VARCHAR(50) NOT NULL,
     reporting_year INTEGER NOT NULL,
     intake_method VARCHAR(30) NOT NULL,
@@ -74,11 +137,13 @@ CREATE INDEX IF NOT EXISTS ix_document_photos_batch_child_year
 CREATE TABLE IF NOT EXISTS public.region_coverage (
     coverage_id VARCHAR(36) PRIMARY KEY,
     user_id VARCHAR(36) NOT NULL REFERENCES public.users(user_id),
-    region_area_id INTEGER NOT NULL REFERENCES public.region_areas(id),
+    area_code VARCHAR(10) NOT NULL REFERENCES public.region_areas(area_code),
     starts_on DATE NOT NULL,
     ends_on DATE NOT NULL,
     CONSTRAINT chk_coverage_dates CHECK (ends_on >= starts_on)
 );
+CREATE INDEX IF NOT EXISTS ix_region_coverage_user_area
+    ON public.region_coverage(user_id, area_code);
 
 -- 7. Append-only audit log and notifications
 CREATE TABLE IF NOT EXISTS public.audit_logs (
@@ -111,3 +176,8 @@ DROP TRIGGER IF EXISTS trg_audit_logs_no_update_delete ON public.audit_logs;
 CREATE TRIGGER trg_audit_logs_no_update_delete
 BEFORE UPDATE OR DELETE ON public.audit_logs
 FOR EACH ROW EXECUTE FUNCTION public.prevent_audit_mutation();
+
+DROP TRIGGER IF EXISTS trg_audit_logs_no_truncate ON public.audit_logs;
+CREATE TRIGGER trg_audit_logs_no_truncate
+BEFORE TRUNCATE ON public.audit_logs
+FOR EACH STATEMENT EXECUTE FUNCTION public.prevent_audit_mutation();

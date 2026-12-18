@@ -600,6 +600,20 @@ def match_unmatched_photo(
     child = db.execute(select(Child).where(Child.child_id == payload.child_id)).scalar_one_or_none()
     if not child:
         raise HTTPException(status_code=404, detail="Child not found")
+    child_area = db.execute(select(RegionArea).where(RegionArea.id == child.area_id)).scalar_one_or_none()
+    child_area_code = child_area.area_code if child_area else None
+    if child_area_code != up.area_code:
+        # A photo uploaded for one region may only be linked to a child of that region.
+        audit(
+            db,
+            user.user_id,
+            "LATE_PHOTO_MATCH_DENIED",
+            "unmatched_photo",
+            photo_id,
+            f"child={child.child_id} child_area={child_area_code} photo_area={up.area_code}",
+        )
+        db.commit()
+        raise HTTPException(status_code=403, detail="Child belongs to a different region than the photo")
 
     up.matched_child_id = child.child_id
     up.is_resolved = True
@@ -800,6 +814,15 @@ def finish_child(
     ).scalar_one_or_none()
     if not item:
         raise HTTPException(status_code=404, detail="Batch child item not found")
+    batch = db.execute(select(Batch).where(Batch.batch_id == item.batch_id)).scalar_one_or_none()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    # Same rule as get_next_child: the assigned employee, or an employee with
+    # access to the batch's region (home region or an active coverage period).
+    if batch.assigned_user_id != user.user_id and not has_region_access(db, user, batch.area_code):
+        raise HTTPException(status_code=403, detail="Not authorized for this batch")
+    if batch.stage != "Distributed":
+        raise HTTPException(status_code=422, detail="Batch is not active for work")
     if item.work_state != "Pending":
         raise HTTPException(status_code=409, detail="Child item has already been processed; refresh queue")
 
