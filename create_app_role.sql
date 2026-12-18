@@ -1,0 +1,37 @@
+-- Least-privilege database role for the CRMS API (audit T0-7, SEC-06).
+--
+-- Run this as the database owner (e.g. postgres), AFTER migrate_crms.sql,
+-- and again whenever migrate_crms.sql adds a table:
+--
+--   psql -v ON_ERROR_STOP=1 -U postgres -d crms_db -f create_app_role.sql
+--
+-- Then give the role a password once (it is never stored in this repo):
+--
+--   psql -U postgres -d crms_db -c "\password crms_app"
+--
+-- and point DATABASE_URL in .env at crms_app instead of postgres.
+--
+-- What crms_app can do: read and write rows in the CRMS tables, and only
+-- read and add rows in audit_logs. What it cannot do: TRUNCATE, DROP, ALTER
+-- or CREATE anything, or change or delete audit records. Schema changes keep
+-- being made by the owner with migrate_crms.sql.
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'crms_app') THEN
+        CREATE ROLE crms_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;
+    END IF;
+END
+$$;
+
+-- Nobody but the owner may create objects in the schema.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO crms_app;
+
+-- Start from nothing, then grant only what the API needs.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM crms_app;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM crms_app;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO crms_app;
+REVOKE UPDATE, DELETE ON public.audit_logs FROM crms_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO crms_app;
