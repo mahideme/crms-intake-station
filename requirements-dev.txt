@@ -1,4 +1,5 @@
-# What the API and its tests need. Install with: pip install -r requirements-dev.txt
+# What the API tests and checks need (the desktop app is not needed for them).
+# Install with: pip install -r requirements-dev.txt
 fastapi
 sqlalchemy>=2.0
 psycopg[binary]>=3.1
@@ -7,3 +8,5 @@ python-dotenv
 python-multipart
 httpx
 pytest
+ruff
+pip-audit

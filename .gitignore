@@ -32,3 +32,5 @@ _crms_ocr_tmp.png
 Thumbs.db
 .vscode/
 .idea/
+.ruff_cache/
+.pytest_cache/

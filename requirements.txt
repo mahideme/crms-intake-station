@@ -1,0 +1,15 @@
+# Runtime dependencies. Install with: pip install -r requirements.txt
+# API
+fastapi
+uvicorn
+sqlalchemy>=2.0
+psycopg[binary]>=3.1
+pillow
+python-dotenv
+python-multipart
+# Desktop client
+httpx
+PySide6
+numpy
+# Optional OCR for the desktop AI assistant
+# rapidocr_onnxruntime

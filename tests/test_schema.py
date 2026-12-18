@@ -1,9 +1,9 @@
 """The setup script must build, on an empty database, the schema the API's models expect."""
 
+from conftest import apply_schema
 from sqlalchemy import inspect
 
 import main
-from conftest import apply_schema
 
 
 def test_schema_script_builds_every_orm_table_and_column(fresh_db):

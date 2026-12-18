@@ -38,9 +38,15 @@ def world(fresh_db):
             ]
         )
         users = {
-            "org_aby": main.User(user_id="u-org-aby", username="org_aby", full_name="Org ABY", role="organizer", assigned_cluster="ABY"),
-            "emp_aby": main.User(user_id="u-emp-aby", username="emp_aby", full_name="Emp ABY", role="employee", assigned_cluster="ABY"),
-            "emp_bed": main.User(user_id="u-emp-bed", username="emp_bed", full_name="Emp BED", role="employee", assigned_cluster="BED"),
+            "org_aby": main.User(
+                user_id="u-org-aby", username="org_aby", full_name="Org ABY", role="organizer", assigned_cluster="ABY"
+            ),
+            "emp_aby": main.User(
+                user_id="u-emp-aby", username="emp_aby", full_name="Emp ABY", role="employee", assigned_cluster="ABY"
+            ),
+            "emp_bed": main.User(
+                user_id="u-emp-bed", username="emp_bed", full_name="Emp BED", role="employee", assigned_cluster="BED"
+            ),
         }
         db.add_all(users.values())
         db.flush()

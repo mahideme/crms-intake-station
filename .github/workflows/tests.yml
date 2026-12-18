@@ -26,6 +26,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Known vulnerabilities in dependencies
+        run: pip-audit -r requirements-dev.txt
       - name: Fresh install of the database schema
         run: psql "postgresql://postgres:postgres@127.0.0.1:5432/crms_test" -v ON_ERROR_STOP=1 -f migrate_crms.sql
       - run: pytest -q

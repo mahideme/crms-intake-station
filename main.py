@@ -1,10 +1,7 @@
-import os
-from dotenv import load_dotenv
-
-load_dotenv()
 import enum
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import shutil
@@ -13,6 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
@@ -30,6 +28,8 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
+
+load_dotenv()
 
 DATABASE_URL = os.getenv(
     "CRMS_DATABASE_URL",
@@ -327,8 +327,8 @@ def build_preview(source_path: Path, doc_id: str, size: int) -> Path:
             rgb = img.convert("RGB")
             rgb.thumbnail((size, size))
             rgb.save(cache_file, format="JPEG", quality=85)
-    except UnidentifiedImageError:
-        raise HTTPException(status_code=422, detail="File is not a readable image")
+    except UnidentifiedImageError as err:
+        raise HTTPException(status_code=422, detail="File is not a readable image") from err
     return cache_file
 
 
