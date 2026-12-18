@@ -1,11 +1,8 @@
+import os
 import sys
 
-import os
 from dotenv import load_dotenv
-
-load_dotenv()
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -19,6 +16,8 @@ from PySide6.QtWidgets import (
 
 from api_worker import BackgroundRunner
 from crms_service_client import CRMSApiError, CRMSServiceClient
+
+load_dotenv()
 
 
 class LoginPreviewDemo(QWidget):

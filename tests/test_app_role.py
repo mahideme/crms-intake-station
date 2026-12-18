@@ -4,13 +4,13 @@ import io
 
 import psycopg
 import pytest
+from conftest import app_role_url, apply_app_role
+from factories import add_area, add_user
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import create_engine
 
 import main
-from conftest import apply_app_role, app_role_url
-from factories import add_area, add_user
 
 
 @pytest.fixture
@@ -68,7 +68,12 @@ def test_whole_workflow_runs_as_app_role(fresh_db):
         r = c.post(
             "/batches",
             headers=oh,
-            json={"area_code": "ABY", "task_type": "photo_verification", "reporting_year": 2026, "intake_method": "folder"},
+            json={
+                "area_code": "ABY",
+                "task_type": "photo_verification",
+                "reporting_year": 2026,
+                "intake_method": "folder",
+            },
         )
         assert r.status_code == 200, r.text
         batch_id = r.json()["batch_id"]

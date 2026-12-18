@@ -1,20 +1,17 @@
 from __future__ import annotations
 
-
 import hashlib
+import os
 import re
 import sys
-import os
-from dotenv import load_dotenv
-
-load_dotenv()
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from PySide6.QtCore import Qt, QSize
+from dotenv import load_dotenv
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QIntValidator, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -40,9 +37,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from api_worker import BackgroundRunner
 from ai_assistant import AIClassificationResult, classify_item_4_tasks
+from api_worker import BackgroundRunner
 from crms_service_client import CRMSApiError, CRMSServiceClient, SessionInfo
+
+load_dotenv()
 
 
 SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp", ".pdf"}
@@ -126,8 +125,10 @@ class FullResPairInspectorDialog(QDialog):
         self.setWindowTitle(f"Full-Resolution Photo Inspector — {child_id_label or 'Unassigned Pair'}")
         self.resize(1280, 820)
 
-        self._code_pm = QPixmap(code_item.source_path) if (code_item and Path(code_item.source_path).exists()) else QPixmap()
-        self._portrait_pm = QPixmap(portrait_item.source_path) if (portrait_item and Path(portrait_item.source_path).exists()) else QPixmap()
+        code_exists = code_item is not None and Path(code_item.source_path).exists()
+        portrait_exists = portrait_item is not None and Path(portrait_item.source_path).exists()
+        self._code_pm = QPixmap(code_item.source_path) if code_exists else QPixmap()
+        self._portrait_pm = QPixmap(portrait_item.source_path) if portrait_exists else QPixmap()
         self._zoom_percent = 100
         self._fit_mode = True
 
@@ -715,7 +716,7 @@ class CRMSIntakeStationWindow(QMainWindow):
         q_btns.addWidget(self.ai_pair_btn)
         q_btns.addWidget(self.new_pair_btn)
         q_layout.addLayout(q_btns)
-	
+
 
         self.pair_queue_list = QListWidget()
         q_layout.addWidget(self.pair_queue_list, 1)
@@ -1453,7 +1454,9 @@ class CRMSIntakeStationWindow(QMainWindow):
 
         self._update_pair_validation_ui(rec)
 
-    def _render_slot_image(self, label_widget: QLabel, file_label: QLabel, item: Optional[IntakeItem], empty_text: str) -> None:
+    def _render_slot_image(
+        self, label_widget: QLabel, file_label: QLabel, item: Optional[IntakeItem], empty_text: str
+    ) -> None:
         if not item:
             label_widget.setPixmap(QPixmap())
             label_widget.setText(empty_text)

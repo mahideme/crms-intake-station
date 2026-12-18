@@ -189,5 +189,9 @@ def classify_item_4_tasks(
         extracted_digits=digits,
         extracted_code_full=full_code,
         confidence=max(0.70, ocr_conf),
-        note=f"Code: {full_code} | OCR: {ocr_text[:60]}" if full_code else (f"OCR: {ocr_text[:60]}" if ocr_text else "Portrait / no code text detected"),
+        note=(
+            f"Code: {full_code} | OCR: {ocr_text[:60]}"
+            if full_code
+            else (f"OCR: {ocr_text[:60]}" if ocr_text else "Portrait / no code text detected")
+        ),
     )

@@ -2,14 +2,13 @@ import os
 import tempfile
 from pathlib import Path
 
-import os
-from dotenv import load_dotenv
-
-load_dotenv()
 import httpx
+from dotenv import load_dotenv
 from PIL import Image
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
+
+load_dotenv()
 
 BASE_URL = "http://127.0.0.1:8000"
 DB_URL = os.environ.get(
@@ -39,7 +38,10 @@ img_path = Path(tempfile.gettempdir()) / f"{child_id}_test.jpg"
 Image.new("RGB", (400, 300), color="blue").save(img_path, format="JPEG")
 
 with httpx.Client(base_url=BASE_URL, timeout=15.0) as client:
-    r = client.post("/session/login", json={"username": os.getenv("CRMS_DEFAULT_USER", ""), "password": os.getenv("CRMS_DEFAULT_PASS", "")})
+    r = client.post(
+        "/session/login",
+        json={"username": os.getenv("CRMS_DEFAULT_USER", ""), "password": os.getenv("CRMS_DEFAULT_PASS", "")},
+    )
     r.raise_for_status()
     org_headers = {"Authorization": f"Bearer {r.json()['session_token']}"}
 
@@ -85,7 +87,10 @@ with httpx.Client(base_url=BASE_URL, timeout=15.0) as client:
     )
     d.raise_for_status()
 
-    e_login = client.post("/session/login", json={"username": os.getenv("SMOKE_EMP_USER", ""), "password": os.getenv("SMOKE_EMP_PASS", "")})
+    e_login = client.post(
+        "/session/login",
+        json={"username": os.getenv("SMOKE_EMP_USER", ""), "password": os.getenv("SMOKE_EMP_PASS", "")},
+    )
     e_login.raise_for_status()
     emp_headers = {"Authorization": f"Bearer {e_login.json()['session_token']}"}
 

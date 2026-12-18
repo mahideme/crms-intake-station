@@ -25,7 +25,7 @@ Never commit `.env`.
 ## Run the API
 
 ```
-pip install -r requirements-dev.txt
+pip install -r requirements.txt
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -40,5 +40,7 @@ set CRMS_TEST_DATABASE_URL=postgresql+psycopg://postgres:PASSWORD@127.0.0.1:5432
 pytest -q
 ```
 
-(`export` instead of `set` on Linux or macOS.) GitHub Actions runs the same
+(`export` instead of `set` on Linux or macOS.) Install the test tools first
+with `pip install -r requirements-dev.txt`, and run `ruff check .` before you
+push. GitHub Actions runs the lint, a dependency vulnerability check and the
 tests on every pull request.
