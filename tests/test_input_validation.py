@@ -75,7 +75,7 @@ def test_upload_with_known_doc_type_is_suggested_not_confirmed(org):
 
 @pytest.mark.parametrize(
     "value",
-    ["../x", "..", "a/b", "a\\b", "C:", "CON.txt", "", "a b", "x" * 65],
+    ["../x", "..", "a/b", "a\\b", "C:", "CON", "con", "NUL", "COM1", "lpt9", "CON.txt", "ABY0001\n", "", "a b", "x" * 65],
 )
 def test_safe_component_refuses_path_tricks(value):
     with pytest.raises(main.HTTPException):

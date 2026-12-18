@@ -212,7 +212,8 @@ class IntakeMethod(str, enum.Enum):
     USB_SD = "usb_sd"
 
 
-_SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
 
 def safe_component(value: str, what: str) -> str:
@@ -221,7 +222,11 @@ def safe_component(value: str, what: str) -> str:
     Only letters, digits, '_' and '-' are allowed, so no separators, no '..',
     no drive letters and nothing Windows treats specially.
     """
-    if not isinstance(value, str) or not _SAFE_COMPONENT.match(value):
+    if (
+        not isinstance(value, str)
+        or not _SAFE_COMPONENT.fullmatch(value)
+        or value.upper() in _WINDOWS_RESERVED
+    ):
         raise HTTPException(status_code=422, detail=f"Unsafe {what} for a file name")
     return value
 
