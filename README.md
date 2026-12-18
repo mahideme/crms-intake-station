@@ -44,3 +44,32 @@ pytest -q
 with `pip install -r requirements-dev.txt`, and run `ruff check .` before you
 push. GitHub Actions runs the lint, a dependency vulnerability check and the
 tests on every pull request.
+
+## Backups
+
+`scripts/crms_backup.py` backs up the database and the photo store
+(`originals/` and `organized/` under `C:\CRMS_Data`), checks the backup, and
+runs a restore drill. Back up to a drive that isn't the host PC's own disk,
+such as an external drive, and copy it to a second PC regularly.
+
+```
+set CRMS_BACKUP_DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/crms_db
+python scripts\crms_backup.py backup --dest E:\CRMS_Backups
+python scripts\crms_backup.py verify --dest E:\CRMS_Backups
+python scripts\crms_backup.py restore-drill --dest E:\CRMS_Backups --scratch-url postgresql://postgres:PASSWORD@127.0.0.1:5432/postgres
+```
+
+- `backup` keeps 30 days of database dumps (never fewer than 7) and copies
+  only new or changed photos. Each dump has a `.json` file next to it with the
+  row counts and a SHA-256 for every photo.
+- `verify` checks that the newest dump is readable and that every photo copy
+  still matches its hash.
+- `restore-drill` restores the newest dump into a temporary database, compares
+  the row counts, checks the photos, and then drops the temporary database. It
+  doesn't touch `crms_db`. Run it once a month and keep the output as the
+  drill record.
+
+If `pg_dump` isn't on PATH, add `--pg-bin "C:\Program Files\PostgreSQL\18\bin"`
+before the command. To run the backup every night, create a Windows Task
+Scheduler task that runs the `backup` line, then `verify`, at 23:00. Both
+commands exit with code 1 on failure, so the task shows as failed.
