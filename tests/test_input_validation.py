@@ -3,11 +3,11 @@
 import io
 
 import pytest
-from factories import add_area, add_batch, add_user, login_headers
 from fastapi.testclient import TestClient
 from PIL import Image
 
 import main
+from factories import add_area, add_batch, add_user, login_headers
 
 
 @pytest.fixture

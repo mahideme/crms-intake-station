@@ -98,6 +98,17 @@ class CRMSServiceClient:
                 self._token = None
                 self.session = None
 
+    # --- Registry ---
+
+    def lookup_child(self, child_id: str) -> Optional[dict[str, Any]]:
+        """Return the registry record for child_id, or None if it isn't in the user's regions."""
+        try:
+            return self._request("GET", f"/children/{child_id}").json()
+        except CRMSApiError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
     # --- Organizer Workflow ---
 
     def create_batch(
@@ -163,8 +174,17 @@ class CRMSServiceClient:
     def get_preview_bytes(self, doc_id: str, size: int = 600) -> bytes:
         return self._request("GET", f"/files/{doc_id}/preview", params={"size": size}).content
 
-    def finish_child(self, batch_child_id: str, outcome: str = "done", notes: Optional[str] = None) -> dict[str, Any]:
+    def finish_child(
+        self,
+        batch_child_id: str,
+        outcome: str = "done",
+        failure_reason: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Mark a child Done or Failed. A Failed outcome needs failure_reason
+        (notes is accepted as an older name for it)."""
         payload: dict[str, Any] = {"outcome": outcome}
-        if notes is not None:
-            payload["notes"] = notes
+        reason = failure_reason if failure_reason is not None else notes
+        if reason is not None:
+            payload["failure_reason"] = reason
         return self._request("POST", f"/employee/batch-children/{batch_child_id}/finish", json=payload).json()

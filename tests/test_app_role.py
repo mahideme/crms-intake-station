@@ -4,13 +4,13 @@ import io
 
 import psycopg
 import pytest
-from conftest import app_role_url, apply_app_role
-from factories import add_area, add_user
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import create_engine
 
 import main
+from conftest import app_role_url, apply_app_role
+from factories import add_area, add_user
 
 
 @pytest.fixture

@@ -1,9 +1,9 @@
 """The setup script must build, on an empty database, the schema the API's models expect."""
 
-from conftest import apply_schema
 from sqlalchemy import inspect
 
 import main
+from conftest import apply_schema
 
 
 def test_schema_script_builds_every_orm_table_and_column(fresh_db):
@@ -30,6 +30,7 @@ def test_schema_script_can_be_rerun(fresh_db):
 def test_audit_log_is_append_only(fresh_db):
     import psycopg
     import pytest
+
     from conftest import TEST_DB_URL, libpq_url
 
     with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:

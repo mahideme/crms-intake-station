@@ -1,10 +1,10 @@
 """Suggested matches are never bulk-confirmed (audit T0-3: DATA-02)."""
 
 import pytest
-from factories import add_area, add_batch, add_doc, add_user, login_headers
 from fastapi.testclient import TestClient
 
 import main
+from factories import add_area, add_batch, add_doc, add_user, login_headers
 
 
 @pytest.fixture
