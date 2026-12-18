@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: crms_test
@@ -25,6 +25,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: PostgreSQL 18 client tools (same major version as the live server)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q postgresql-client-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - run: pip install -r requirements-dev.txt
       - name: Lint
         run: ruff check .
@@ -32,4 +39,4 @@ jobs:
         run: pip-audit -r requirements-dev.txt
       - name: Fresh install of the database schema
         run: psql "postgresql://postgres:postgres@127.0.0.1:5432/crms_test" -v ON_ERROR_STOP=1 -f migrate_crms.sql
-      - run: pytest -q
+      - run: pg_dump --version && pytest -q

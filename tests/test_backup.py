@@ -83,3 +83,41 @@ def test_old_dumps_are_pruned_but_seven_always_kept(tmp_path):
     removed = crms_backup.prune_dumps(db_dir, keep_days=30)
     assert len(removed) == 3
     assert len(list(db_dir.glob("*.dump"))) == 7
+
+
+def test_missing_photo_folder_fails_instead_of_backing_up_nothing(setup, tmp_path, capsys):
+    _, dest = setup
+    assert _backup(tmp_path / "no_such_folder", dest) == 1
+    assert "photo storage folder not found" in capsys.readouterr().err
+    empty = tmp_path / "wrong_root"
+    empty.mkdir()
+    assert _backup(empty, dest) == 1
+    assert not (dest / "db").exists() or not list((dest / "db").glob("*.dump"))
+
+
+def test_changed_original_keeps_the_old_copy(setup, capsys):
+    storage, dest = setup
+    assert _backup(storage, dest) == 0
+    (storage / "originals" / "a.jpg").write_bytes(b"damaged-original")
+    assert _backup(storage, dest) == 1
+    assert "original changed since the last backup: originals/a.jpg" in capsys.readouterr().out
+    kept = list((dest / "photos_previous").rglob("a.jpg"))
+    assert len(kept) == 1 and kept[0].read_bytes() == b"photo-a"
+    assert (dest / "photos" / "originals" / "a.jpg").read_bytes() == b"damaged-original"
+    assert _backup(storage, dest) == 0  # reported once, then back to normal
+
+
+def test_photos_disappearing_is_reported(setup, capsys):
+    storage, dest = setup
+    assert _backup(storage, dest) == 0
+    shutil.rmtree(storage / "organized")
+    for f in (storage / "originals").iterdir():
+        f.unlink()
+    assert _backup(storage, dest) == 1
+    assert "has none" in capsys.readouterr().out
+
+
+def test_version_check_rejects_old_pg_dump(monkeypatch):
+    monkeypatch.setattr(crms_backup, "_run", lambda cmd: "pg_dump (PostgreSQL) 9.6.1\n")
+    with pytest.raises(RuntimeError, match="pg_dump is version 9"):
+        crms_backup._check_versions("pg_dump", TEST_DB_URL, "pg_dump", newer_ok=True)

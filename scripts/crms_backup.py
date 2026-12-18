@@ -4,7 +4,10 @@ Three commands:
 
   backup         Dump the database (pg_dump custom format) and copy new or
                  changed photo files to the backup folder, with a SHA-256
-                 manifest and the row counts of the main tables.
+                 manifest and the row counts of the main tables. If an
+                 original photo changed since the last backup, the old copy
+                 is kept in photos_previous/ and the backup exits with 1.
+                 A missing photo folder is an error, not "0 photos".
   verify         Check the newest backup: the dump is readable and every
                  photo copy still matches its recorded hash.
   restore-drill  Restore the newest dump into a scratch database, compare
@@ -95,9 +98,26 @@ def table_counts(url: str) -> dict[str, int]:
     return counts
 
 
-def copy_photos(storage: Path, dest: Path) -> dict[str, dict]:
-    """Copy new or changed files; return {relative path: {sha256, size}} for every file."""
+def check_photo_folders(storage: Path) -> None:
+    """Refuse to run against a wrong or missing photo path, so photos can't silently go without a backup."""
+    if not storage.is_dir():
+        raise RuntimeError(f"Backup FAILED: photo storage folder not found: {storage}")
+    if not any((storage / folder).is_dir() for folder in PHOTO_FOLDERS):
+        wanted = " or ".join(f"{folder}/" for folder in PHOTO_FOLDERS)
+        raise RuntimeError(f"Backup FAILED: no {wanted} folder under {storage}; is --storage right?")
+
+
+def copy_photos(storage: Path, dest: Path, previous: dict[str, dict], stamp: str) -> tuple[dict[str, dict], list[str]]:
+    """Copy new or changed files; return ({relative path: {sha256, size}}, notes).
+
+    previous is the photo manifest of the last backup. When an original no longer
+    matches the copy recorded there, the original changed (or got damaged) after
+    the last backup, so the old copy is moved to photos_previous/<stamp>/ instead
+    of being overwritten, and a note says so. A copy that doesn't match its own
+    recorded hash is a damaged copy, and is simply repaired from the original.
+    """
     manifest: dict[str, dict] = {}
+    notes: list[str] = []
     photo_root = dest / "photos"
     for folder in PHOTO_FOLDERS:
         src_root = storage / folder
@@ -107,16 +127,25 @@ def copy_photos(storage: Path, dest: Path) -> dict[str, dict]:
             rel = src.relative_to(storage).as_posix()
             target = photo_root / rel
             size = src.stat().st_size
-            if not target.exists() or target.stat().st_size != size:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, target)
             digest = sha256_file(src)
-            if sha256_file(target) != digest:
+            if target.exists():
+                current = sha256_file(target)
+                if current != digest:
+                    recorded = previous.get(rel, {}).get("sha256")
+                    if recorded is not None and current == recorded:
+                        keep = dest / "photos_previous" / stamp / rel
+                        keep.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(target), str(keep))
+                        notes.append(f"original changed since the last backup: {rel} (old copy kept in {keep})")
+                    else:
+                        notes.append(f"repaired damaged backup copy: {rel}")
+            if not target.exists() or sha256_file(target) != digest:
+                target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, target)
                 if sha256_file(target) != digest:
                     raise RuntimeError(f"Copy of {rel} doesn't match the original")
             manifest[rel] = {"sha256": digest, "size": size}
-    return manifest
+    return manifest, notes
 
 
 def prune_dumps(db_dir: Path, keep_days: int) -> list[Path]:
@@ -135,13 +164,20 @@ def prune_dumps(db_dir: Path, keep_days: int) -> list[Path]:
 def cmd_backup(args: argparse.Namespace) -> None:
     dest = Path(args.dest)
     db_dir = dest / "db"
+    storage = Path(args.storage)
+    check_photo_folders(storage)
     db_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     dump = db_dir / f"crms_{stamp}.dump"
+    previous = _previous_photos(dest)
 
+    pg_dump = _tool(args.pg_bin, "pg_dump")
+    _check_versions(pg_dump, args.database_url, "pg_dump", newer_ok=True)
     counts = table_counts(args.database_url)
-    _run([_tool(args.pg_bin, "pg_dump"), "--format=custom", f"--file={dump}", _libpq_url(args.database_url)])
-    manifest = copy_photos(Path(args.storage), dest) if args.storage else {}
+    _run([pg_dump, "--format=custom", f"--file={dump}", _libpq_url(args.database_url)])
+    manifest, notes = copy_photos(storage, dest, previous, stamp)
+    if previous and not manifest:
+        notes.append(f"the last backup had {len(previous)} photo files but {storage} has none")
 
     info = {
         "created_at": datetime.now().isoformat(timespec="seconds"),
@@ -149,12 +185,56 @@ def cmd_backup(args: argparse.Namespace) -> None:
         "dump_sha256": sha256_file(dump),
         "table_counts": counts,
         "photos": manifest,
+        "photo_notes": notes,
     }
     dump.with_suffix(".json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     removed = prune_dumps(db_dir, args.keep_days)
-    print(f"Backup OK: {dump.name}, {len(manifest)} photo files, rows {counts}")
     if removed:
         print(f"Removed {len(removed)} old dump(s)")
+    changed = [n for n in notes if not n.startswith("repaired")]
+    for note in notes:
+        print(f"NOTE: {note}")
+    if changed:
+        raise RuntimeError(
+            f"Backup saved {dump.name}, but needs a look: {len(changed)} problem(s) with the photos, listed above"
+        )
+    print(f"Backup OK: {dump.name}, {len(manifest)} photo files, rows {counts}")
+
+
+def _previous_photos(dest: Path) -> dict[str, dict]:
+    try:
+        return latest_backup(dest)[1].get("photos", {})
+    except RuntimeError:
+        return {}
+
+
+def _major(version_text: str) -> int:
+    # "pg_dump (PostgreSQL) 17.12 (Debian ...)" -> 17
+    for word in version_text.split():
+        head = word.split(".")[0]
+        if head.isdigit():
+            return int(head)
+    raise RuntimeError(f"Can't read the PostgreSQL version from: {version_text.strip()}")
+
+
+def _check_versions(tool: str, url: str, name: str, newer_ok: bool) -> None:
+    """pg_dump must be at least the server's version; pg_restore must not be newer than the target server."""
+    import psycopg
+
+    tool_major = _major(_run([tool, "--version"]))
+    with psycopg.connect(_libpq_url(url)) as conn:
+        server_major = conn.execute("SHOW server_version_num").fetchone()[0]
+    server_major = int(server_major) // 10000
+    if newer_ok and tool_major < server_major:
+        raise RuntimeError(
+            f"{name} is version {tool_major} but the database server is version {server_major}. "
+            f'Pass --pg-bin "C:\\Program Files\\PostgreSQL\\{server_major}\\bin".'
+        )
+    if not newer_ok and tool_major > server_major:
+        raise RuntimeError(
+            f"{name} is version {tool_major} but the scratch server is version {server_major}; "
+            f"restore into a version {tool_major} server, or pass --pg-bin with the version {server_major} tools."
+        )
 
 
 def latest_backup(dest: Path) -> tuple[Path, dict]:
@@ -211,6 +291,7 @@ def cmd_restore_drill(args: argparse.Namespace) -> None:
     if problems:
         raise RuntimeError("Restore drill FAILED:\n  " + "\n  ".join(problems))
 
+    _check_versions(_tool(args.pg_bin, "pg_restore"), args.scratch_url, "pg_restore", newer_ok=False)
     scratch = f"crms_restore_drill_{datetime.now().strftime('%Y%m%d%H%M%S')}"
     admin_url = _libpq_url(args.scratch_url)
     with psycopg.connect(admin_url, autocommit=True) as conn:
