@@ -143,6 +143,7 @@ class CRMSServiceClient:
         file_path: str | Path,
         doc_type: str,
         idempotency_key: Optional[str] = None,
+        filename: Optional[str] = None,
     ) -> dict[str, Any]:
         path = Path(file_path)
         key = idempotency_key or str(uuid.uuid4())
@@ -151,7 +152,7 @@ class CRMSServiceClient:
                 "POST",
                 f"/batches/{batch_id}/documents",
                 data={"doc_type": doc_type},
-                files={"file": (path.name, f)},
+                files={"file": (filename or path.name, f)},
                 headers={"Idempotency-Key": key},
             )
         return resp.json()

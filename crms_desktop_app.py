@@ -5,7 +5,6 @@ import os
 import re
 import sys
 import uuid
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -38,9 +37,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import intake_sync
 from ai_assistant import AIClassificationResult, classify_item_4_tasks
 from api_worker import BackgroundRunner
 from crms_service_client import CRMSApiError, CRMSServiceClient, SessionInfo
+from intake_sync import IntakeItem, PairedChildRecord
 
 load_dotenv()
 
@@ -54,42 +55,6 @@ CATEGORIES = [
     "Account Books",
     "Education Information",
 ]
-
-
-@dataclass
-class IntakeItem:
-    item_id: str
-    source_path: str
-    filename: str
-    ext: str
-    size_bytes: int
-    modified_at: str
-    sha256: str = ""
-    thumb_path: str = ""
-    category: str = "Unclassified"
-    status: str = "ready"  # ready | duplicate | failed
-    reason: str = ""
-    selected_for_sync: bool = False
-    meta: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class PairedChildRecord:
-    pair_id: str
-    area_prefix: str
-    child_number: str = ""
-    code_item_id: Optional[str] = None
-    portrait_item_id: Optional[str] = None
-    confirmed: bool = False
-    suggested: bool = False
-    child_name: str = ""
-
-    @property
-    def child_id(self) -> str:
-        digits = re.sub(r"\D", "", self.child_number)
-        if not digits:
-            return ""
-        return f"{self.area_prefix}{digits}"
 
 
 def _stem_key(filename: str) -> str:
@@ -427,6 +392,82 @@ class CRMSIntakeStationWindow(QMainWindow):
         self._set_workspace_enabled(False)
         self.switch_section("Dashboard")
         self.statusBar().showMessage("Ready — sign in to connect to CRMS backend")
+        self._restore_draft()
+
+    def _draft_path(self) -> Path:
+        return self._storage_root() / "drafts" / "intake_draft.json"
+
+    def _save_draft(self) -> None:
+        if not getattr(self, "_draft_restored", False):
+            return  # building the window refreshes counters; saving then would wipe the saved draft
+        try:
+            intake_sync.save_draft(
+                self._draft_path(), self.active_batch_id, self.intake_items, self.failed_items, self.paired_records
+            )
+        except OSError as exc:
+            self.statusBar().showMessage(f"Couldn't save the intake draft: {exc}")
+
+    def _restore_draft(self) -> None:
+        try:
+            draft = intake_sync.load_draft(self._draft_path(), IntakeItem, PairedChildRecord)
+        except (OSError, ValueError, TypeError) as exc:
+            bad = self._draft_path().with_name(f"intake_draft.unreadable-{datetime.now():%Y%m%d_%H%M%S}.json")
+            self._draft_path().replace(bad)
+            QMessageBox.warning(self, "Intake Draft", f"Unreadable intake draft kept as\n{bad}\n\n{exc}")
+            draft = None
+        self._draft_restored = True
+        if not draft:
+            return
+        self.active_batch_id = draft["active_batch_id"]
+        self.intake_items, self.failed_items = draft["items"], draft["failed"]
+        self.paired_records = draft["pairs"]
+        self.current_pair_index = 0 if self.paired_records else -1
+        self._rebuild_thumb_grid()
+        self._rebuild_failed_list()
+        self._refresh_pair_ui()
+        self._refresh_counters()
+        self.statusBar().showMessage(
+            f"Restored intake draft: {len(self.intake_items)} files, {len(self.paired_records)} pairs"
+        )
+
+    def on_upload_pairs(self) -> None:
+        if self.session is None:
+            QMessageBox.warning(self, "Sign In Required", "Sign in before uploading.")
+            return
+        pending = [p for p in self.paired_records if p.confirmed and not p.uploaded]
+        if not pending:
+            self.statusBar().showMessage("No confirmed pairs waiting for upload")
+            return
+        area = pending[0].area_prefix
+        if any(p.area_prefix != area for p in pending):
+            QMessageBox.warning(self, "Upload", "Confirmed pairs span several areas; upload one area at a time.")
+            return
+        year = int(self.active_year_spin.value())
+        items = {i.item_id: i for i in self.intake_items}
+        batch_id = self.active_batch_id
+        self.upload_pairs_btn.setEnabled(False)
+
+        def run():
+            bid = batch_id or self.client.create_batch(area, "photo_verification", year, "folder")["batch_id"]
+            return bid, intake_sync.upload_pairs(self.client, bid, pending, items)
+
+        self.runner.run(fn=run, on_success=self._on_upload_done, on_error=self._on_upload_failed)
+
+    def _on_upload_done(self, res) -> None:
+        batch_id, (done, problems) = res
+        self.active_batch_id = batch_id
+        self.upload_pairs_btn.setEnabled(True)
+        self._refresh_counters()
+        msg = f"Uploaded {done} pair(s) to batch {batch_id}."
+        self.activity_log.append(msg)
+        if problems:
+            QMessageBox.warning(self, "Upload", msg + "\nNot uploaded:\n" + "\n".join(problems[:20]))
+        self.statusBar().showMessage(msg)
+
+    def _on_upload_failed(self, exc: Exception) -> None:
+        self.upload_pairs_btn.setEnabled(True)
+        self._save_draft()
+        self._on_error(exc)
 
     def _storage_root(self) -> Path:
         raw = self.storage_root_edit.text().strip() if hasattr(self, "storage_root_edit") else r"C:\CRMS_Data"
@@ -714,9 +755,11 @@ class CRMSIntakeStationWindow(QMainWindow):
         self.suggest_pairs_btn = QPushButton("Suggest Pairs")
         self.ai_pair_btn = QPushButton("AI Read & Pair")
         self.new_pair_btn = QPushButton("+ New Record")
+        self.upload_pairs_btn = QPushButton("Upload Confirmed Pairs")
         q_btns.addWidget(self.suggest_pairs_btn)
         q_btns.addWidget(self.ai_pair_btn)
         q_btns.addWidget(self.new_pair_btn)
+        q_btns.addWidget(self.upload_pairs_btn)
         q_layout.addLayout(q_btns)
 
 
@@ -836,6 +879,7 @@ class CRMSIntakeStationWindow(QMainWindow):
         main_layout.addLayout(right_panel, 1)
 
         self.suggest_pairs_btn.clicked.connect(self.on_suggest_pairs)
+        self.upload_pairs_btn.clicked.connect(self.on_upload_pairs)
         self.new_pair_btn.clicked.connect(self.on_new_pair_record)
         self.pair_queue_list.currentRowChanged.connect(self.on_select_pair_row)
         self.set_code_btn.clicked.connect(lambda: self.on_assign_pool_to_slot("code"))
@@ -1567,6 +1611,7 @@ class CRMSIntakeStationWindow(QMainWindow):
         self._update_pair_validation_ui(rec)
 
     def _refresh_counters(self) -> None:
+        self._save_draft()  # every change to the intake ends here, so this is the autosave point
         total = len(self.intake_items)
         counts = {c: 0 for c in CATEGORIES}
         classified = 0
