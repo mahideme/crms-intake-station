@@ -442,6 +442,9 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     db.commit()
     return {
         "session_token": token,
+        "user_id": user.user_id,
+        "username": user.username,
+        "full_name": user.full_name,
         "role": user.role,
         "assigned_cluster": user.assigned_cluster,
         "must_change_password": user.must_change_password,
@@ -462,6 +465,32 @@ def logout(
     audit(db, user.user_id, "LOGOUT", "user", user.user_id)
     db.commit()
     return {"logged_out": True}
+
+
+@app.get("/children/{child_id}")
+def lookup_child(
+    child_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Look a Child ID up in the registry, so the desktop never confirms an invented ID."""
+    require_role(user, {"organizer", "employee", "admin"})
+    child = db.execute(select(Child).where(Child.child_id == child_id)).scalar_one_or_none()
+    area = (
+        db.execute(select(RegionArea).where(RegionArea.id == child.area_id)).scalar_one_or_none()
+        if child
+        else None
+    )
+    # Same answer for "doesn't exist" and "not your region", so IDs outside the
+    # user's regions can't be probed.
+    if not child or not area or not has_region_access(db, user, area.area_code):
+        raise HTTPException(status_code=404, detail="Child not found in your regions")
+    return {
+        "child_id": child.child_id,
+        "area_code": area.area_code,
+        "full_name": child.full_name,
+        "status": child.status,
+    }
 
 
 @app.post("/batches")

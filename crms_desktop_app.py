@@ -81,6 +81,7 @@ class PairedChildRecord:
     portrait_item_id: Optional[str] = None
     confirmed: bool = False
     suggested: bool = False
+    child_name: str = ""
 
     @property
     def child_id(self) -> str:
@@ -1153,7 +1154,8 @@ class CRMSIntakeStationWindow(QMainWindow):
                     elif portrait_item is None:
                         portrait_item = it
 
-            digits_to_use = suggested_digits or self._next_suggested_number()
+            # Only digits actually read from the code photo; never an invented number.
+            digits_to_use = suggested_digits
             rec = PairedChildRecord(
                 pair_id=str(uuid.uuid4()),
                 area_prefix=prefix,
@@ -1220,16 +1222,6 @@ class CRMSIntakeStationWindow(QMainWindow):
                 used.add(rec.portrait_item_id)
         return used
 
-    def _next_suggested_number(self) -> str:
-        used_nums: set[int] = set()
-        for rec in self.paired_records:
-            if rec.child_number.isdigit():
-                used_nums.add(int(rec.child_number))
-        candidate = 1
-        while candidate in used_nums:
-            candidate += 1
-        return str(candidate)
-
     def on_suggest_pairs(self) -> None:
         self._sync_pair_area_prefix_default()
         prefix = self.locked_prefix_edit.text().strip() or "ADG"
@@ -1279,7 +1271,7 @@ class CRMSIntakeStationWindow(QMainWindow):
             rec = PairedChildRecord(
                 pair_id=str(uuid.uuid4()),
                 area_prefix=prefix,
-                child_number=self._next_suggested_number(),
+                child_number="",
                 code_item_id=code_item.item_id if code_item else None,
                 portrait_item_id=portrait_item.item_id if portrait_item else None,
                 confirmed=False,
@@ -1301,7 +1293,7 @@ class CRMSIntakeStationWindow(QMainWindow):
         rec = PairedChildRecord(
             pair_id=str(uuid.uuid4()),
             area_prefix=prefix,
-            child_number=self._next_suggested_number(),
+            child_number="",
             confirmed=False,
             suggested=False,
         )
@@ -1437,11 +1429,53 @@ class CRMSIntakeStationWindow(QMainWindow):
         if not ok:
             QMessageBox.warning(self, "Cannot Confirm Pair", msg)
             return
+        if self.session is None:
+            QMessageBox.warning(
+                self,
+                "Sign In Required",
+                "Sign in first, so the Child ID can be checked against the registry.",
+            )
+            return
 
+        child_id = rec.child_id
+        pair_id = rec.pair_id
+        self.confirm_pair_btn.setEnabled(False)
+        self.statusBar().showMessage(f"Checking {child_id} in the registry...")
+        self.runner.run(
+            fn=lambda: self.client.lookup_child(child_id),
+            on_success=lambda found: self._on_child_lookup_done(pair_id, child_id, found),
+            on_error=self._on_child_lookup_failed,
+        )
+
+    def _on_child_lookup_failed(self, exc: Exception) -> None:
+        self.confirm_pair_btn.setEnabled(True)
+        self._on_error(exc)
+
+    def _on_child_lookup_done(self, pair_id: str, child_id: str, found: Optional[dict[str, Any]]) -> None:
+        self.confirm_pair_btn.setEnabled(True)
+        rec = next((r for r in self.paired_records if r.pair_id == pair_id), None)
+        if rec is None or rec.child_id != child_id:
+            # The pair was edited or removed while the lookup ran; let the user confirm again.
+            return
+        if not found:
+            QMessageBox.warning(
+                self,
+                "Unknown Child ID",
+                f"{child_id} is not in the registry for your regions.\n\n"
+                "Check the digits against the code photo. A new child has to be "
+                "registered before their photos can be confirmed.",
+            )
+            self.statusBar().showMessage(f"{child_id} not found in the registry")
+            return
+        rec.child_name = str(found.get("full_name") or "")
+        self._mark_pair_confirmed(rec)
+
+    def _mark_pair_confirmed(self, rec: PairedChildRecord) -> None:
         rec.confirmed = True
         self._refresh_pair_queue_labels(select_current=False)
         self._refresh_counters()
-        self.statusBar().showMessage(f"Confirmed {rec.child_id}")
+        name = f" ({rec.child_name})" if rec.child_name else ""
+        self.statusBar().showMessage(f"Confirmed {rec.child_id}{name}")
 
         for offset in range(1, len(self.paired_records) + 1):
             idx = (self.current_pair_index + offset) % len(self.paired_records)

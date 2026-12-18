@@ -13,6 +13,9 @@ select = ["E", "F", "W", "B", "I"]
 # B008: FastAPI's Depends()/Form()/File() defaults are the framework's idiom.
 ignore = ["B008"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["main", "crms_service_client", "crms_desktop_app", "ai_assistant", "api_worker", "conftest", "factories"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "tests"]
