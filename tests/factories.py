@@ -1,5 +1,6 @@
 """Small helpers to put test rows in the database and log users in."""
 
+import hashlib
 import secrets
 import uuid
 from datetime import datetime, timedelta
@@ -55,8 +56,12 @@ def add_batch(db, area_code, stage="Draft", **kw):
     return batch
 
 
-def add_doc(db, batch, child_id, match_status="suggested", storage_path="/nowhere/x.jpg"):
+def add_doc(db, batch, child_id, match_status="suggested", storage_path=None, content=b"photo"):
     doc_id = str(uuid.uuid4())
+    if storage_path is None:
+        path = main.ORIGINALS_DIR / f"{doc_id}.jpg"
+        path.write_bytes(content)
+        storage_path = str(path)
     doc = main.DocumentPhoto(
         doc_id=doc_id,
         child_id=child_id,
@@ -67,6 +72,7 @@ def add_doc(db, batch, child_id, match_status="suggested", storage_path="/nowher
         storage_path=storage_path,
         batch_id=batch.batch_id,
         match_status=match_status,
+        sha256_hash=hashlib.sha256(content).hexdigest(),
     )
     db.add(doc)
     db.flush()

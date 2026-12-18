@@ -45,6 +45,38 @@ for folder in (ORIGINALS_DIR, ORGANIZED_DIR, STAGING_DIR, PREVIEW_CACHE_DIR):
     folder.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _flush_to_disk(path: Path) -> None:
+    with path.open("rb+") as f:
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def atomic_copy(src: Path, dest: Path, expected_sha256: Optional[str] = None) -> None:
+    """Copy src to dest so dest is either absent or complete (audit T1-10).
+
+    The data goes to a temporary file next to dest, is flushed to disk and checked
+    against expected_sha256 (when known), and only then renamed into place.
+    """
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        shutil.copyfile(src, tmp)
+        _flush_to_disk(tmp)
+        if expected_sha256 and sha256_of(tmp) != expected_sha256:
+            raise HTTPException(status_code=409, detail=f"Stored file doesn't match its recorded hash: {src.name}")
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".pdf"}
 SESSION_MAX_HOURS = 8
 SESSION_IDLE_MINUTES = 30
@@ -340,13 +372,19 @@ def build_preview(source_path: Path, doc_id: str, size: int) -> Path:
         return cache_file
     if source_path.suffix.lower() == ".pdf":
         raise HTTPException(status_code=422, detail="PDF preview requires PDF renderer; use full download")
+    # Written under a temporary name and renamed, so a crash or two requests at once
+    # never leave a half-written preview that would then be served from the cache.
+    tmp = cache_file.with_name(f".{cache_file.name}.{uuid.uuid4().hex}.tmp")
     try:
         with Image.open(source_path) as img:
             rgb = img.convert("RGB")
             rgb.thumbnail((size, size))
-            rgb.save(cache_file, format="JPEG", quality=85)
+            rgb.save(tmp, format="JPEG", quality=85)
+        os.replace(tmp, cache_file)
     except UnidentifiedImageError as err:
         raise HTTPException(status_code=422, detail="File is not a readable image") from err
+    finally:
+        tmp.unlink(missing_ok=True)
     return cache_file
 
 
@@ -772,6 +810,7 @@ async def upload_document(
         raise HTTPException(status_code=422, detail="Unsupported file type")
 
     staged_file = STAGING_DIR / f"{uuid.uuid4()}{ext}"
+    final_original_path: Optional[Path] = None
     hasher = hashlib.sha256()
     total_bytes = 0
 
@@ -783,6 +822,8 @@ async def upload_document(
                     raise HTTPException(status_code=422, detail="File exceeds size limit")
                 hasher.update(chunk)
                 out.write(chunk)
+            out.flush()
+            os.fsync(out.fileno())
 
         if ext != ".pdf":
             with Image.open(staged_file) as im:
@@ -791,7 +832,7 @@ async def upload_document(
         sha_hex = hasher.hexdigest()
         proposed_child_id = propose_child_from_filename(db, file.filename or "", batch.area_code)
         final_original_path = ORIGINALS_DIR / f"{uuid.uuid4()}{ext}"
-        shutil.move(str(staged_file), str(final_original_path))
+        os.replace(staged_file, final_original_path)  # same volume, so the rename is atomic
 
         if proposed_child_id:
             doc_id = str(uuid.uuid4())
@@ -847,10 +888,13 @@ async def upload_document(
         db.commit()
         return {"unmatched_photo_id": unmatched_id, "match_status": "unmatched"}
 
-    except Exception:
-        if staged_file.exists():
-            staged_file.unlink(missing_ok=True)
+    except BaseException:
+        # Nothing was saved in the database, so no file may stay behind either:
+        # an original without a row would never be shown, matched or backed up as such.
         db.rollback()
+        staged_file.unlink(missing_ok=True)
+        if final_original_path is not None:
+            final_original_path.unlink(missing_ok=True)
         raise
 
 
@@ -989,12 +1033,16 @@ def confirm_batch(
     # not handed to employees (see distribute_batch and get_next_child).
     area_dir = safe_component(batch.area_code, "area code")
     batch_org_dir = path_inside(ORGANIZED_DIR, area_dir, str(batch.reporting_year), batch.batch_id)
+    missing = [d.doc_id for d in confirmed if not Path(d.storage_path).is_file()]
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Original files are missing for confirmed documents", "doc_ids": missing},
+        )
     batch_org_dir.mkdir(parents=True, exist_ok=True)
     for d in confirmed:
-        src = Path(d.storage_path)
-        if src.exists():
-            dest = path_inside(batch_org_dir, d.standardized_filename)
-            shutil.copy2(str(src), str(dest))
+        dest = path_inside(batch_org_dir, d.standardized_filename)
+        atomic_copy(Path(d.storage_path), dest, d.sha256_hash)
 
     batch.stage = "Confirmed"
     batch.issues_acknowledged = payload.acknowledge_issues or not unconfirmed
