@@ -239,6 +239,24 @@ def path_inside(base: Path, *parts: str) -> Path:
     return target
 
 
+MIN_PASSWORD_LENGTH = 10
+
+
+def hash_session_token(token: str) -> str:
+    """Sessions are stored by the SHA-256 of their token, so a copy of the
+    sessions table can't be used to log in."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def check_new_password(new_password: str, username: str) -> None:
+    if len(new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+        )
+    if new_password.strip().lower() == username.strip().lower():
+        raise HTTPException(status_code=422, detail="Password must not be the user name")
+
+
 def hash_password(password: str, iterations: int = 200_000) -> str:
     salt = secrets.token_hex(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
@@ -362,6 +380,30 @@ class ConfirmDocumentRequest(BaseModel):
     child_id: Optional[str] = None
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class CreateUserRequest(BaseModel):
+    username: str
+    full_name: str
+    role: str
+    assigned_cluster: Optional[str] = None
+    temporary_password: str
+
+
+class ResetPasswordRequest(BaseModel):
+    temporary_password: str
+
+
+class SetActiveRequest(BaseModel):
+    is_active: bool
+
+
+USER_ROLES = {"organizer", "employee", "admin"}
+
+
 class FinishChildRequest(BaseModel):
     outcome: str
     failure_reason: Optional[str] = None
@@ -378,16 +420,23 @@ def get_db():
         db.close()
 
 
-def get_current_user(
+def _bearer_token(authorization: Optional[str]) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing session token")
+    return authorization.removeprefix("Bearer ").strip()
+
+
+def get_session_user(
     authorization: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> User:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing session token")
-    token = authorization.removeprefix("Bearer ").strip()
+    """The signed-in user, even if they still have to change their password."""
+    token = _bearer_token(authorization)
     now = datetime.utcnow()
 
-    sess = db.execute(select(SessionRecord).where(SessionRecord.session_token == token)).scalar_one_or_none()
+    sess = db.execute(
+        select(SessionRecord).where(SessionRecord.session_token == hash_session_token(token))
+    ).scalar_one_or_none()
     if not sess or sess.revoked_at is not None or sess.expires_at <= now:
         raise HTTPException(status_code=401, detail="Session invalid or expired")
     if (now - sess.last_seen_at) > timedelta(minutes=SESSION_IDLE_MINUTES):
@@ -401,6 +450,13 @@ def get_current_user(
 
     sess.last_seen_at = now
     db.commit()
+    return user
+
+
+def get_current_user(user: User = Depends(get_session_user)) -> User:
+    """The signed-in user. Refused until a required password change is done."""
+    if user.must_change_password:
+        raise HTTPException(status_code=403, detail="Password change required")
     return user
 
 
@@ -433,7 +489,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     user.locked_until = None
     token = secrets.token_urlsafe(48)
     sess = SessionRecord(
-        session_token=token,
+        session_token=hash_session_token(token),
         user_id=user.user_id,
         expires_at=now + timedelta(hours=SESSION_MAX_HOURS),
     )
@@ -454,17 +510,146 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 @app.post("/session/logout")
 def logout(
     authorization: Optional[str] = Header(default=None),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_session_user),
     db: Session = Depends(get_db),
 ):
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.removeprefix("Bearer ").strip()
-        sess = db.execute(select(SessionRecord).where(SessionRecord.session_token == token)).scalar_one_or_none()
-        if sess:
-            sess.revoked_at = datetime.utcnow()
+    token = _bearer_token(authorization)
+    sess = db.execute(
+        select(SessionRecord).where(SessionRecord.session_token == hash_session_token(token))
+    ).scalar_one_or_none()
+    if sess:
+        sess.revoked_at = datetime.utcnow()
     audit(db, user.user_id, "LOGOUT", "user", user.user_id)
     db.commit()
     return {"logged_out": True}
+
+
+def _revoke_sessions(db: Session, user_id: str, keep_token_hash: Optional[str] = None) -> None:
+    now = datetime.utcnow()
+    for s in db.execute(
+        select(SessionRecord).where(SessionRecord.user_id == user_id, SessionRecord.revoked_at.is_(None))
+    ).scalars():
+        if s.session_token != keep_token_hash:
+            s.revoked_at = now
+
+
+@app.post("/session/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    authorization: Optional[str] = Header(default=None),
+    user: User = Depends(get_session_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, user.password_hash):
+        audit(db, user.user_id, "PASSWORD_CHANGE_FAILED", "user", user.user_id)
+        db.commit()
+        raise HTTPException(status_code=401, detail="Current password is wrong")
+    check_new_password(payload.new_password, user.username)
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=422, detail="New password must differ from the current one")
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    # Sign out every other session of this user; keep the one making the change.
+    _revoke_sessions(db, user.user_id, keep_token_hash=hash_session_token(_bearer_token(authorization)))
+    audit(db, user.user_id, "PASSWORD_CHANGED", "user", user.user_id)
+    db.commit()
+    return {"password_changed": True}
+
+
+# --- User administration (admin only) ---
+
+
+def _user_view(u: User) -> dict:
+    return {
+        "user_id": u.user_id,
+        "username": u.username,
+        "full_name": u.full_name,
+        "role": u.role,
+        "assigned_cluster": u.assigned_cluster,
+        "is_active": u.is_active,
+        "must_change_password": u.must_change_password,
+    }
+
+
+@app.get("/admin/users")
+def list_users(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_role(user, {"admin"})
+    users = db.execute(select(User).order_by(User.username)).scalars().all()
+    return [_user_view(u) for u in users]
+
+
+@app.post("/admin/users")
+def create_user(
+    payload: CreateUserRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"admin"})
+    if payload.role not in USER_ROLES:
+        raise HTTPException(status_code=422, detail=f"Role must be one of {sorted(USER_ROLES)}")
+    if db.execute(select(User).where(User.username == payload.username)).scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="User name already taken")
+    check_new_password(payload.temporary_password, payload.username)
+    new_user = User(
+        user_id=str(uuid.uuid4()),
+        username=payload.username,
+        full_name=payload.full_name,
+        role=payload.role,
+        assigned_cluster=payload.assigned_cluster,
+        is_active=True,
+        password_hash=hash_password(payload.temporary_password),
+        must_change_password=True,
+    )
+    db.add(new_user)
+    audit(db, user.user_id, "USER_CREATED", "user", new_user.user_id, f"role={payload.role}")
+    db.commit()
+    return _user_view(new_user)
+
+
+def _load_user(db: Session, user_id: str) -> User:
+    target = db.execute(select(User).where(User.user_id == user_id)).scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    return target
+
+
+@app.post("/admin/users/{user_id}/reset-password")
+def reset_password(
+    user_id: str,
+    payload: ResetPasswordRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"admin"})
+    target = _load_user(db, user_id)
+    check_new_password(payload.temporary_password, target.username)
+    target.password_hash = hash_password(payload.temporary_password)
+    target.must_change_password = True
+    target.failed_attempts = 0
+    target.locked_until = None
+    _revoke_sessions(db, target.user_id)
+    audit(db, user.user_id, "PASSWORD_RESET", "user", target.user_id)
+    db.commit()
+    return _user_view(target)
+
+
+@app.post("/admin/users/{user_id}/active")
+def set_user_active(
+    user_id: str,
+    payload: SetActiveRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_role(user, {"admin"})
+    target = _load_user(db, user_id)
+    if target.user_id == user.user_id and not payload.is_active:
+        raise HTTPException(status_code=422, detail="You can't deactivate your own account")
+    target.is_active = payload.is_active
+    if not payload.is_active:
+        _revoke_sessions(db, target.user_id)
+    audit(db, user.user_id, "USER_ACTIVATED" if payload.is_active else "USER_DEACTIVATED", "user", target.user_id)
+    db.commit()
+    return _user_view(target)
 
 
 @app.get("/children/{child_id}")

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -1616,6 +1617,9 @@ class CRMSIntakeStationWindow(QMainWindow):
         )
 
     def _on_login_ok(self, info: SessionInfo) -> None:
+        if info.must_change_password:
+            self._force_password_change(info)
+            return
         self.session = info
         self.login_btn.setEnabled(True)
         self.logout_btn.setEnabled(True)
@@ -1624,6 +1628,42 @@ class CRMSIntakeStationWindow(QMainWindow):
         self.session_label.setText(f"{info.full_name} ({info.role}) | Cluster: {cluster}")
         self.activity_log.append(f"Signed in as {info.username} (role={info.role}, cluster={cluster}).")
         self.on_check_health()
+
+    def _force_password_change(self, info: SessionInfo) -> None:
+        """The account has a temporary password: set a new one before working."""
+        self.login_btn.setEnabled(True)
+        current = self.password_edit.text()
+        new_pw, ok = QInputDialog.getText(
+            self,
+            "Change Password",
+            "Your password must be changed before you continue.\nNew password (at least 10 characters):",
+            QLineEdit.Password,
+        )
+        again = ""
+        if ok and new_pw:
+            again, ok = QInputDialog.getText(
+                self, "Change Password", "Type the new password again:", QLineEdit.Password
+            )
+        if not ok or not new_pw:
+            self.statusBar().showMessage("Password not changed; signing out")
+            self.on_logout()
+            return
+        if new_pw != again:
+            QMessageBox.warning(self, "Change Password", "The two passwords don't match. Sign in and try again.")
+            self.on_logout()
+            return
+
+        def done(_: Any) -> None:
+            self.password_edit.clear()
+            info.must_change_password = False
+            self.activity_log.append("Password changed.")
+            self._on_login_ok(info)
+
+        def failed(exc: Exception) -> None:
+            self._on_error(exc)
+            self.on_logout()
+
+        self.runner.run(fn=lambda: self.client.change_password(current, new_pw), on_success=done, on_error=failed)
 
     def on_logout(self) -> None:
         self.runner.run(

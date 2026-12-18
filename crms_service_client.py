@@ -23,6 +23,7 @@ class SessionInfo:
     full_name: str
     role: str
     assigned_cluster: Optional[str]
+    must_change_password: bool = False
 
 
 class CRMSServiceClient:
@@ -86,6 +87,7 @@ class CRMSServiceClient:
             full_name=data.get("full_name", username),
             role=data.get("role", ""),
             assigned_cluster=data.get("assigned_cluster"),
+            must_change_password=bool(data.get("must_change_password", False)),
         )
         self.session = info
         return info
@@ -97,6 +99,15 @@ class CRMSServiceClient:
             finally:
                 self._token = None
                 self.session = None
+
+    def change_password(self, current_password: str, new_password: str) -> None:
+        self._request(
+            "POST",
+            "/session/change-password",
+            json={"current_password": current_password, "new_password": new_password},
+        )
+        if self.session:
+            self.session.must_change_password = False
 
     # --- Registry ---
 
