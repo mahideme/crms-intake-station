@@ -54,8 +54,9 @@ CHILD_ID_RE = re.compile(r"^([A-Z]{2,4})(\d+)$")
 SKIP_SHEET_WORDS = ("OLD", "REPLACE", "HERE")
 HEADER_SCAN_ROWS = 10
 # Account number formats taken as correct; anything else is stored as needs_check and put on the check list.
-# 14 digits from 013 (Awash), 13 digits from 100 (another bank), 15 digits from 013 (seen often in EMC and MOK).
-VALID_ACCOUNT_RE = re.compile(r"013\d{11}|100\d{10}|013\d{12}")
+# Only 14 digits from 013 (Awash) is certain. 13 digits from 100 (maybe another bank) and 15 digits from 013
+# are kept exactly as typed but checked by a person first (makk, 2026-12-19: "use safest option").
+VALID_ACCOUNT_RE = re.compile(r"013\d{11}")
 
 CHILD_FIELDS = {
     "woreda": ("ወረዳ", "WOREDA"),

@@ -145,14 +145,15 @@ def test_accounts_restore_awash_zero_flag_odd_numbers_and_ignore_children_code(a
     assert report.counts["account numbers shared by 2+ children (siblings/guardian)"] == 1
     assert report.counts["duplicate rows that agree"] == 1
     assert report.counts["13-digit Awash numbers given back their leading 0"] == 1  # KIN8; EMC1 kept the text
-    assert report.counts["accounts stored as needs_check (on check list)"] == 1
+    assert report.counts["accounts stored as needs_check (on check list)"] == 2  # KIN5 (100...) and KIN6
     assert query("SELECT child_id, current_number, status FROM bank_accounts ORDER BY child_id") == [
         ("EMC1", "01340012345678", "imported"), ("EMC2", "01340012345678", "imported"),
-        ("KIN5", "1000999888777", "imported"), ("KIN6", "12-34", "needs_check"),
+        ("KIN5", "1000999888777", "needs_check"), ("KIN6", "12-34", "needs_check"),
         ("KIN8", "01320000000001", "imported")]
     assert query("SELECT full_name FROM children WHERE child_id = 'EMC2'") == [("C D",)]
     rows = check.read_text(encoding="utf-8-sig").splitlines()
-    assert rows[0] == "child_id,sheet,row,account_no,reason" and rows[1].startswith("KIN6,Sheet1,5,12-34,")
+    assert rows[0] == "child_id,sheet,row,account_no,reason"
+    assert rows[1].startswith("KIN5,Sheet1,4,1000999888777,") and rows[2].startswith("KIN6,Sheet1,5,12-34,")
 
 
 def test_accounts_that_disagree_across_sheets_go_on_the_check_list(areas, tmp_path):
