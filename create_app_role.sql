@@ -35,3 +35,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM crms_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO crms_app;
 REVOKE UPDATE, DELETE ON public.audit_logs FROM crms_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO crms_app;
+
+-- Bank account details are not for the API login: only the database owner
+-- (the import script, and later an authorised bank-check feature) reads them.
+REVOKE ALL ON public.bank_accounts FROM crms_app;

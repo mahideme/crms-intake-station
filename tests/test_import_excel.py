@@ -64,8 +64,6 @@ def test_children_dry_run_writes_nothing_and_commit_writes_by_heading(areas):
         "EMC": [[None] + CHILD_HEAD, [1, "W1", "K1", "emc1", "Abebe", "Kebede Alemu", "Mother A", "Good", "3",
                                       "Alive", "Dead", 2, 1, None, None, 911000000, "Farming"]],
         "KIN": [CHILD_HEAD, ["W2", "K2", "KIN7", "Sara", "Tesfaye Bekele", "Mother B", None, None]],
-        "EMC-old": [["WOREDA", "ID CODE", "NAME"], ["W1", "EMC1", "Somebody Else"]],
-        "KIN here": [["note"], CHILD_HEAD, ["W2", "K2", "KIN7", "Other"]],
     })
     dry = run("children", path, commit=False, year=2026)
     assert dry.counts["children added"] == 2
@@ -73,9 +71,8 @@ def test_children_dry_run_writes_nothing_and_commit_writes_by_heading(areas):
 
     report = run("children", path, year=2026)
     assert not report.problems
-    assert sum("skipped by name" in n for n in report.notes) == 2
-    assert query("SELECT child_id, full_name, woreda, kebele FROM children ORDER BY child_id") == [
-        ("EMC1", "Abebe Kebede Alemu", "W1", "K1"), ("KIN7", "Sara Tesfaye Bekele", "W2", "K2")]
+    assert query("SELECT child_id, full_name, woreda, kebele, status FROM children ORDER BY child_id") == [
+        ("EMC1", "Abebe Kebede Alemu", "W1", "K1", "Active"), ("KIN7", "Sara Tesfaye Bekele", "W2", "K2", "Active")]
     (rec,) = query("SELECT education_level, father_name, means_of_income, remarks FROM annual_records "
                    "WHERE child_id = 'EMC1' AND reporting_year = 2026")
     assert rec[:3] == ("3", "Kebede Alemu", "Farming")
@@ -85,6 +82,35 @@ def test_children_dry_run_writes_nothing_and_commit_writes_by_heading(areas):
     again = run("children", path, year=2026)
     assert again.counts["children updated"] == 2 and again.counts["2026 records updated"] == 2
     assert query("SELECT count(*) FROM annual_records") == [(2,)]
+
+
+REPLACE_HEAD = CHILD_HEAD[:8] + ["የልጅ ዕድሜ", "የልጅ ጾታ"] + CHILD_HEAD[8:15] + ["የበፊትና አዲሱ ልጅ ዝምድናቸው ምንድነው"]
+
+
+def test_replacement_child_gets_a_new_id_and_old_child_keeps_its_own(areas):
+    path = workbook(areas / "kids.xlsx", {
+        "EMC": [CHILD_HEAD, ["W", "K", "EMC5", "Abebe", "Kebede"], ["W", "K", "EMC9", "Hana", "Girma"]],
+        "EMC-old": [["WOREDA ", "KEBELE", "ID CODE", "NAME ", "FATHER NAME", None, "Children code"],
+                    ["W", "K", "EMC3", "Old", "Child", None, "EMC1"]],
+        "EMC-Replace Here": [["title"], REPLACE_HEAD,
+                             ["W", "K", "EMC3", "New", "Child", None, None, "1", 7, "F"] + [None] * 7 + ["Sister"],
+                             ["W", "K", "EMC4", "Nobody", "Here"]],
+    })
+    report = run("children", path, year=2026)
+    assert report.counts["replacement children added with new IDs"] == 1
+    assert "EMC3 replaced by new ID EMC10" in report.notes
+    assert any("EMC4 is not in children" in p for p in report.problems)
+    assert query("SELECT child_id, full_name, status FROM children WHERE child_id IN ('EMC3', 'EMC10') "
+                 "ORDER BY child_id") == [("EMC10", "New Child", "Active"), ("EMC3", "Old Child", "Replaced")]
+    (rec,) = query("SELECT child_age, remarks FROM annual_records WHERE child_id = 'EMC10'")
+    assert rec[0] == 7 and rec[1].startswith("replaces EMC3; relationship to replaced child: Sister; sex: F")
+    assert query("SELECT count(*) FROM annual_records WHERE child_id = 'EMC3'") == [(1,)]
+
+    # Running the same file again must not hand out another new ID.
+    again = run("children", path, year=2026)
+    assert again.counts["replacements already imported"] == 1
+    assert query("SELECT count(*) FROM children") == [(4,)]
+    assert query("SELECT status FROM children WHERE child_id = 'EMC3'") == [("Replaced",)]
 
 
 def test_children_rows_with_bad_ids_or_unknown_areas_are_reported(areas):
@@ -98,37 +124,54 @@ def test_children_rows_with_bad_ids_or_unknown_areas_are_reported(areas):
     assert "EMC2 already appeared" in text
 
 
-def test_accounts_use_id_code_not_children_code_and_keep_numbers_as_text(areas):
+def test_accounts_restore_awash_zero_flag_odd_numbers_and_ignore_children_code(areas, tmp_path):
     run("children", workbook(areas / "kids.xlsx", {"EMC": [CHILD_HEAD, ["W", "K", "EMC1", "A", "B"]]}), year=2026)
     path = workbook(areas / "acc.xlsx", {
         "Sheet1": [["AREA"] + ACCOUNT_HEAD,
-                   ["EMC", 1, "EMC1", "A B", "Guardian G", "0100012345678", "Branch X", None, "KIN9"],
-                   ["EMC", 2, "EMC2", "C D", "Guardian G", "0100012345678", "Branch X", None, "EMC1"],
+                   ["EMC", 1, "EMC1", "A B", "Guardian G", "01340012345678", "Branch X", None, "KIN9"],
+                   ["EMC", 2, "EMC2", "C D", "Guardian G", "01340012345678", "Branch X", None, "EMC1"],
                    ["KIN", 3, "KIN5", "E F", "H", 1000999888777, "Branch Y", None, None],
-                   ["KIN", 4, "KIN6", "G H", "I", "12-34", "Branch Y", None, None]],
-        # Same child again on an area sheet: the numeric cell lost its leading zero, still the same account.
-        "EMC": [ACCOUNT_HEAD, [1, "EMC1", "A B", "Guardian G", 100012345678, "Branch X"]],
+                   ["KIN", 4, "KIN6", "G H", "I", "12-34", "Branch Y", None, None],
+                   ["KIN", 5, "KIN8", "J K", "L", 1320000000001, "Branch Y", None, None]],
+        # Same child again on an area sheet: the numeric cell lost its leading 0, still the same account.
+        "EMC": [ACCOUNT_HEAD, [1, "EMC1", "A B", "Guardian G", 1340012345678, "Branch X"]],
     })
+    check = tmp_path / "check.csv"
     without = run("accounts", path, commit=False)
-    assert "accounts added" in without.counts
-    assert sum("is not in children" in p for p in without.problems) == 2
+    assert sum("is not in children" in p for p in without.problems) == 4
 
-    report = run("accounts", path, create_missing_children=True)
-    assert report.counts["children added from accounts"] == 2
+    report = run("accounts", path, create_missing_children=True, check_list=str(check))
+    assert report.counts["children added from accounts"] == 4
     assert report.counts["account numbers shared by 2+ children (siblings/guardian)"] == 1
     assert report.counts["duplicate rows that agree"] == 1
-    assert any("KIN6 account number is not 6-20 digits" in p for p in report.problems)
-    assert query("SELECT child_id, current_number, current_holder FROM bank_accounts ORDER BY child_id") == [
-        ("EMC1", "0100012345678", "Guardian G"), ("EMC2", "0100012345678", "Guardian G"),
-        ("KIN5", "1000999888777", "H")]
+    assert report.counts["13-digit Awash numbers given back their leading 0"] == 1  # KIN8; EMC1 kept the text
+    assert report.counts["accounts stored as needs_check (on check list)"] == 1
+    assert query("SELECT child_id, current_number, status FROM bank_accounts ORDER BY child_id") == [
+        ("EMC1", "01340012345678", "imported"), ("EMC2", "01340012345678", "imported"),
+        ("KIN5", "1000999888777", "imported"), ("KIN6", "12-34", "needs_check"),
+        ("KIN8", "01320000000001", "imported")]
     assert query("SELECT full_name FROM children WHERE child_id = 'EMC2'") == [("C D",)]
+    rows = check.read_text(encoding="utf-8-sig").splitlines()
+    assert rows[0] == "child_id,sheet,row,account_no,reason" and rows[1].startswith("KIN6,Sheet1,5,12-34,")
 
 
-def test_accounts_that_disagree_across_sheets_are_skipped(areas):
+def test_accounts_that_disagree_across_sheets_go_on_the_check_list(areas, tmp_path):
     path = workbook(areas / "acc.xlsx", {
-        "Sheet1": [ACCOUNT_HEAD, [1, "EMC1", "A", "H", "1111111111", "B"]],
-        "EMC": [ACCOUNT_HEAD, [1, "EMC1", "A", "H", "2222222222", "B"]],
+        "Sheet1": [ACCOUNT_HEAD, [1, "EMC1", "A", "H", "01300000000001", "B"]],
+        "EMC": [ACCOUNT_HEAD, [1, "EMC1", "A", "H", "01300000000002", "B"]],
     })
-    report = run("accounts", path, create_missing_children=True)
-    assert report.counts["children skipped: rows disagree"] == 1
+    check = tmp_path / "check.csv"
+    report = run("accounts", path, create_missing_children=True, check_list=str(check))
+    assert report.counts["children not stored: sheets disagree (on check list)"] == 1
     assert query("SELECT count(*) FROM bank_accounts") == [(0,)]
+    assert len(check.read_text(encoding="utf-8-sig").splitlines()) == 3
+
+
+def test_api_login_cannot_read_bank_accounts(fresh_db):
+    from conftest import app_role_url, apply_app_role
+
+    apply_app_role()
+    with psycopg.connect(app_role_url("postgresql"), autocommit=True) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT * FROM bank_accounts")
+        conn.execute("SELECT count(*) FROM annual_records")
