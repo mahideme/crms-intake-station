@@ -27,17 +27,21 @@ from crms_desktop.views.classification import ClassificationView
 from crms_desktop.views.dashboard import DashboardView
 from crms_desktop.views.pairing import PairingView
 from crms_desktop.views.session import SessionView
+from crms_desktop.views.verification import VerificationView
 from crms_service_client import CRMSApiError, CRMSServiceClient, SessionInfo
 from intake_sync import IntakeItem, PairedChildRecord
 
 
-class CRMSIntakeStationWindow(DashboardView, ClassificationView, PairingView, SessionView, QMainWindow):
+class CRMSIntakeStationWindow(
+    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, QMainWindow
+):
     NAV_SECTIONS = [
         "Dashboard",
         "Classification",
         "Pair & Assign ID",
         "Review & Process",
         "Failed Intake",
+        "Verify Photos",
         "Settings",
     ]
 
@@ -244,6 +248,7 @@ class CRMSIntakeStationWindow(DashboardView, ClassificationView, PairingView, Se
             "standardized files, and synchronize records with PostgreSQL.",
         )
         self.pages["Failed Intake"] = self._build_failed_intake_page()
+        self.pages["Verify Photos"] = self._build_verification_page()
         self.pages["Settings"] = self._build_settings_page()
 
         for page in self.pages.values():
