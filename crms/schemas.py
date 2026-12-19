@@ -89,6 +89,13 @@ class ResetPasswordRequest(BaseModel):
 class SetActiveRequest(BaseModel):
     is_active: bool
 
+
+class CreateAreaRequest(BaseModel):
+    area_code: str = Field(min_length=2, max_length=10, pattern=r"^[A-Za-z0-9]+$")
+    macro_region: str = Field(min_length=1, max_length=50)
+    zone: Optional[str] = Field(default=None, max_length=100)
+    woreda: Optional[str] = Field(default=None, max_length=100)
+
 class FinishChildRequest(BaseModel):
     outcome: str
     failure_reason: Optional[str] = None

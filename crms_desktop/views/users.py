@@ -1,5 +1,6 @@
-"""Users screen (admins only): list accounts, create users, reset passwords, activate or deactivate."""
+"""Users screen (admins only): accounts (create, reset password, (de)activate) and the areas users work in."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -8,6 +9,8 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -64,10 +67,59 @@ class UsersView:
         form.addRow("Temporary password", self.new_user_pw)
         form.addRow("", create)
         root.addWidget(box)
+        root.addWidget(self._build_areas_box())
         root.addWidget(QLabel("Give the temporary password to the person directly. Resetting a password signs "
                               "them out everywhere."))
         self._on_user_selected()
         return page
+
+    def _build_areas_box(self) -> QGroupBox:
+        box = QGroupBox("Areas (organizers and employees need an active area)")
+        row = QHBoxLayout(box)
+        self.areas_list = QListWidget()
+        self.areas_list.setMaximumHeight(120)
+        row.addWidget(self.areas_list, 1)
+        form = QFormLayout()
+        self.new_area_code = QLineEdit()
+        self.new_area_code.setPlaceholderText("e.g. ABY")
+        self.new_area_region = QLineEdit()
+        add = QPushButton("Add area")
+        add.clicked.connect(self.on_create_area)
+        toggle = QPushButton("Turn selected on/off")
+        toggle.clicked.connect(self.on_toggle_area)
+        form.addRow("Code", self.new_area_code)
+        form.addRow("Region", self.new_area_region)
+        form.addRow(add, toggle)
+        row.addLayout(form)
+        return box
+
+    def _on_areas(self, areas: list) -> None:
+        self.areas_list.clear()
+        for a in areas:
+            item = QListWidgetItem(f"{a['area_code']}  {a['macro_region']}" + ("" if a["is_active"] else "  (off)"))
+            item.setData(Qt.UserRole, (a["area_code"], a["is_active"]))
+            self.areas_list.addItem(item)
+
+    def on_create_area(self) -> None:
+        code, region = self.new_area_code.text().strip().upper(), self.new_area_region.text().strip()
+        if not code or not region:
+            QMessageBox.warning(self, "Missing details", "Enter an area code and its region.")
+            return
+
+        def done(a: dict) -> None:
+            self.new_area_code.clear()
+            self.statusBar().showMessage(f"Added area {a['area_code']}")
+            self.on_load_users()
+
+        self.runner.run(fn=lambda: self.client.create_area(code, region), on_success=done, on_error=self._on_error)
+
+    def on_toggle_area(self) -> None:
+        item = self.areas_list.currentItem()
+        if not item:
+            return
+        code, active = item.data(Qt.UserRole)
+        self.runner.run(fn=lambda: self.client.set_area_active(code, not active),
+                        on_success=lambda a: self.on_load_users(), on_error=self._on_error)
 
     def _selected_user(self):
         row = self.users_table.currentRow()
@@ -82,7 +134,8 @@ class UsersView:
     def on_load_users(self) -> None:
         if self.session is None or self.session.role != "admin":
             return
-        self.runner.run(fn=self.client.list_users, on_success=self._on_users, on_error=self._on_error)
+        self.runner.run(fn=lambda: (self.client.list_users(), self.client.list_areas()),
+                        on_success=lambda r: (self._on_users(r[0]), self._on_areas(r[1])), on_error=self._on_error)
 
     def _on_users(self, users: list) -> None:
         self._users = users
