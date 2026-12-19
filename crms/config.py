@@ -47,6 +47,9 @@ USER_ROLES = {"organizer", "employee", "admin"}
 
 MIN_FREE_DISK_BYTES = 2 * 1024**3
 
+# Annual records: this year and this many earlier years can still be edited (audit T3-1).
+EDITABLE_YEARS_BACK = 2
+
 
 _problems = check_settings()
 if _problems:

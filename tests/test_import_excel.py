@@ -184,3 +184,38 @@ def test_api_login_cannot_read_bank_accounts(fresh_db):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT * FROM bank_accounts")
         conn.execute("SELECT count(*) FROM annual_records")
+
+
+def test_reimport_after_transfer_and_verification_keeps_both(areas):
+    """Rows for a transferred child go to its new ID; a checked child-year isn't reset; retired IDs stay unused."""
+    path = workbook(areas / "kids.xlsx", {
+        "KIN": [CHILD_HEAD, ["W2", "K2", "KIN7", "Sara", "Tesfaye"], ["W2", "K2", "KIN8", "Lily", "Abel"]]})
+    run("children", path, year=2026)
+    with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:  # what POST .../transfer does
+        conn.execute("INSERT INTO child_codes (child_id, old_code, old_area_code, reason) "
+                     "VALUES ('KIN7', 'KIN7', 'KIN', 'moved')")
+        conn.execute("UPDATE children SET child_id = 'EMC1', area_id = (SELECT id FROM region_areas "
+                     "WHERE area_code = 'EMC') WHERE child_id = 'KIN7'")
+        conn.execute("UPDATE annual_records SET data_status = 'verified' WHERE child_id = 'KIN8'")
+    again = run("children", path, year=2026)
+    assert "KIN7 was transferred; its row was applied to EMC1" in again.notes
+    assert query("SELECT child_id FROM children ORDER BY child_id") == [("EMC1",), ("KIN8",)]
+    assert query("SELECT area_code FROM region_areas r JOIN children c ON c.area_id = r.id "
+                 "WHERE c.child_id = 'EMC1'") == [("EMC",)]
+    assert again.counts["2026 records skipped (already verified)"] == 1
+    assert query("SELECT data_status FROM annual_records WHERE child_id = 'KIN8'") == [("verified",)]
+    with psycopg.connect(libpq_url(TEST_DB_URL)) as conn:
+        assert import_excel.next_child_id(conn, "KIN") == "KIN9"  # KIN7 is retired, KIN8 taken
+    assert query("SELECT count(*) FROM audit_logs WHERE action = 'EXCEL_IMPORT'") == [(3,)]  # areas + 2 runs
+
+
+def test_reimport_leaves_a_year_edited_in_the_app_alone(areas):
+    path = workbook(areas / "kids.xlsx", {"KIN": [CHILD_HEAD, ["W2", "K2", "KIN7", "Sara", "Tesfaye"]]})
+    run("children", path, year=2026)
+    with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:  # what PATCH .../years/2026 does
+        conn.execute("UPDATE annual_records SET father_name = 'Corrected' WHERE child_id = 'KIN7'")
+        conn.execute("INSERT INTO audit_logs (action, entity_type, entity_id) SELECT 'CHILD_YEAR_EDITED', "
+                     "'annual_record', annual_id FROM annual_records WHERE child_id = 'KIN7'")
+    again = run("children", path, year=2026)
+    assert again.counts["2026 records skipped (changed in the app)"] == 1
+    assert query("SELECT father_name FROM annual_records WHERE child_id = 'KIN7'") == [("Corrected",)]

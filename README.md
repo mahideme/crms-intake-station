@@ -88,7 +88,12 @@ and `/health` answers again within about 10 seconds.
 2. Stop the API: `scripts\stop_api.cmd` (it must say "CRMS API stopped").
    Windows locks files in use, so nothing is updated while it runs.
 3. `git switch main`, `git pull`, then `.venv\Scripts\pip install -r requirements.txt`.
-4. `alembic upgrade head` (as the database owner, see Set up the database),
+4. First time past migration 0004 only: check the live data fits the new rules.
+   `SELECT data_status, count(*) FROM annual_records GROUP BY 1;` should show
+   only `imported`, `documents_received`, `verified`, `failed` or empty, and
+   `SELECT child_id, reporting_year FROM annual_records GROUP BY 1, 2 HAVING count(*) > 1;`
+   should show nothing. Fix any rows it lists before upgrading.
+   Then `alembic upgrade head` (as the database owner, see Set up the database),
    then re-run `create_app_role.sql`. Both are safe to re-run.
 5. Start it: `schtasks /Run /TN "CRMS API"`, then check `/health`.
 
