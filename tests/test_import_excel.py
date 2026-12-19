@@ -112,6 +112,14 @@ def test_replacement_child_gets_a_new_id_and_old_child_keeps_its_own(areas):
     assert query("SELECT count(*) FROM children") == [(4,)]
     assert query("SELECT status FROM children WHERE child_id = 'EMC3'") == [("Replaced",)]
 
+    # A later main sheet that lists the new child keeps the link, so the form still gives no second ID.
+    run("children", workbook(areas / "next.xlsx", {"EMC": [CHILD_HEAD, ["W", "K", "EMC10", "New", "Child"]]}),
+        year=2026)
+    (remarks,) = query("SELECT remarks FROM annual_records WHERE child_id = 'EMC10'")[0]
+    assert remarks.startswith("replaces EMC3; relationship to replaced child: Sister")
+    assert run("children", path, year=2026).counts["replacements already imported"] == 1
+    assert query("SELECT count(*) FROM children") == [(4,)]
+
 
 def test_children_rows_with_bad_ids_or_unknown_areas_are_reported(areas):
     path = workbook(areas / "kids.xlsx", {"EMC": [CHILD_HEAD, ["W", "K", "XYZ1", "A", "B"],

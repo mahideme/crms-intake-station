@@ -280,6 +280,14 @@ def to_int(value) -> Optional[int]:
 
 def write_annual_record(conn, child_id: str, year: int, v: dict, report: Report, remarks: Optional[str]) -> None:
     """Update this child's record for the year in place (photo_verifications may point at it), else add one."""
+    # Keep the "replaces <old ID>" link when a main sheet later re-imports the new child for the same year:
+    # the replacement step relies on it to avoid handing out a second ID.
+    (old,) = conn.execute(
+        "SELECT remarks FROM annual_records WHERE child_id = %s AND reporting_year = %s LIMIT 1", (child_id, year)
+    ).fetchone() or (None,)
+    if old and old.startswith("replaces ") and not (remarks or "").startswith("replaces "):
+        link = [p for p in old.split("; ") if p.startswith(("replaces ", "relationship to replaced child: "))]
+        remarks = "; ".join(link + ([remarks] if remarks else []))
     record = (
         to_int(v.get("age")),
         cell_text(v.get("health"))[:100] or None, cell_text(v.get("grade"))[:100] or None,
