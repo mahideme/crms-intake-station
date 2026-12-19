@@ -1,7 +1,7 @@
 # CRMS intake station
 
 FastAPI service (`main.py`) with a PostgreSQL database, and a PySide6 desktop
-client (`crms_desktop_app.py`) that talks only to the API.
+client (`crms_desktop_app.py`, code in `crms_desktop/`, one module per screen) that talks only to the API.
 
 ## Set up the database
 
