@@ -77,7 +77,9 @@ def _extract_ocr_lines(image_path: str) -> tuple[str, float]:
             for entry in result:
                 if isinstance(entry, (list, tuple)) and len(entry) >= 2:
                     txt = str(entry[1] or "").strip()
-                    conf = float(entry[2]) if len(entry) >= 3 and entry[2] is not None else 0.5
+                    if len(entry) < 3 or entry[2] is None:
+                        continue  # no score from the engine: don't invent one
+                    conf = float(entry[2])
                     if txt and txt not in texts:
                         texts.append(txt)
                         scores.append(conf)
@@ -87,26 +89,28 @@ def _extract_ocr_lines(image_path: str) -> tuple[str, float]:
     return combined, round(avg_conf, 2)
 
 
+# Below this OCR confidence, read digits are not suggested. Tune it with scripts/eval_ocr.py.
+MIN_DIGIT_CONFIDENCE = 0.6
+
+
 def _extract_code_and_digits(raw_text: str, filename: str) -> tuple[str, str]:
     """
     Extract Child ID like 'OMO1582' or 'ADG0412' and return (full_code, digits_only).
     Falls back to standalone digits in OCR text if area letters weren't read cleanly.
     """
+    # Area codes are printed in capitals; mixed-case words ("No 1582") are not codes.
     # Look for 2-4 uppercase letters followed by optional space/hyphen and 2-6 digits (e.g. OMO 1582, OMO1582)
-    prefixed = re.findall(r"\b([A-Za-z]{2,4})\s*[-_]?\s*(\d{2,6})\b", raw_text)
+    prefixed = re.findall(r"\b([A-Z]{2,4})\s*[-_]?\s*(\d{2,6})\b", raw_text)
     for prefix, num in prefixed:
         p_up = prefix.upper()
         if p_up not in {"IMG", "DSC", "JPG", "PNG", "PDF"}:
             return f"{p_up}{num}", num
 
     # Otherwise look for standalone 2-6 digit numbers on the held paper
-    matches = re.findall(r"\b(\d{2,6})\b", raw_text)
+    # Bare digits are only digits: without area letters they are not a full Child ID.
+    matches = re.findall(r"\b(\d{2,6})\b", raw_text) or re.findall(r"(\d{2,6})", raw_text)
     if matches:
-        return matches[0], matches[0]
-
-    any_digits = re.findall(r"(\d{2,6})", raw_text)
-    if any_digits:
-        return any_digits[0], any_digits[0]
+        return "", matches[0]
 
     return "", ""
 
@@ -132,51 +136,53 @@ def classify_item_4_tasks(
         ocr_text, ocr_conf = _extract_ocr_lines(source_path)
 
     joined_lower = f"{low_name} {ocr_text.lower()}"
+    # Read digits only count when the OCR engine is reasonably sure; otherwise a person types them.
+    trusted_text = ocr_text if ocr_conf >= MIN_DIGIT_CONFIDENCE else ""
 
     # Task 4: Education Information
     if any(k in joined_lower for k in ("edu", "school", "grade", "report", "semester", "exam", "transcript", "class")):
-        full_code, digits = _extract_code_and_digits(ocr_text, filename)
+        full_code, digits = _extract_code_and_digits(trusted_text, filename)
         return AIClassificationResult(
             item_id=item_id,
             task_name="Task 4: Education Information",
             suggested_category="Education Information",
             extracted_digits=digits,
             extracted_code_full=full_code,
-            confidence=max(0.75, ocr_conf),
+            confidence=ocr_conf,
             note=ocr_text[:80] if ocr_text else "Matched education keywords",
         )
 
     # Task 3: Account Books
     if any(k in joined_lower for k in ("account", "passbook", "ledger", "balance", "deposit", "withdraw", "bank")):
-        full_code, digits = _extract_code_and_digits(ocr_text, filename)
+        full_code, digits = _extract_code_and_digits(trusted_text, filename)
         return AIClassificationResult(
             item_id=item_id,
             task_name="Task 3: Account Books",
             suggested_category="Account Books",
             extracted_digits=digits,
             extracted_code_full=full_code,
-            confidence=max(0.75, ocr_conf),
+            confidence=ocr_conf,
             note=ocr_text[:80] if ocr_text else "Matched account book keywords",
         )
 
     # Task 2: Application Forms
     if any(k in joined_lower for k in ("application", "form", "intake", "register", "registration", "consent", "bio")):
-        full_code, digits = _extract_code_and_digits(ocr_text, filename)
+        full_code, digits = _extract_code_and_digits(trusted_text, filename)
         return AIClassificationResult(
             item_id=item_id,
             task_name="Task 2: Application Forms",
             suggested_category="Application Forms",
             extracted_digits=digits,
             extracted_code_full=full_code,
-            confidence=max(0.75, ocr_conf),
+            confidence=ocr_conf,
             note=ocr_text[:80] if ocr_text else "Matched application form keywords",
         )
 
     # Task 1: Child Photos (CODE sheet held in hand vs full PORTRAIT)
-    full_code, digits = _extract_code_and_digits(ocr_text, filename)
+    full_code, digits = _extract_code_and_digits(trusted_text, filename)
     if "portrait" in joined_lower:
         role = "portrait"
-    elif "code" in joined_lower or full_code or digits:
+    elif "code" in joined_lower or re.search(r"\d{2,6}", ocr_text):
         role = "code"
     else:
         role = "portrait"
@@ -188,7 +194,7 @@ def classify_item_4_tasks(
         suggested_role=role,
         extracted_digits=digits,
         extracted_code_full=full_code,
-        confidence=max(0.70, ocr_conf),
+        confidence=ocr_conf,
         note=(
             f"Code: {full_code} | OCR: {ocr_text[:60]}"
             if full_code
