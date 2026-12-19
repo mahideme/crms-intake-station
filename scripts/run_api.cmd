@@ -1,7 +1,13 @@
 @echo off
-rem Starts the CRMS API. Used by the "CRMS API" Task Scheduler task (see README, Deploy on the host PC).
-rem Set CRMS_API_HOST=0.0.0.0 for the task only if other PCs must reach the API.
+rem Starts the CRMS API and restarts it if it stops. Used by the "CRMS API" task (README, Deploy on the host PC).
+rem Usage: run_api.cmd [host]   default host 127.0.0.1; pass 0.0.0.0 only if other PCs must reach the API.
 cd /d "%~dp0.."
-if "%CRMS_API_HOST%"=="" set CRMS_API_HOST=127.0.0.1
+set HOST=%1
+if "%HOST%"=="" set HOST=127.0.0.1
 if not exist logs mkdir logs
-".venv\Scripts\python.exe" -m uvicorn main:app --host %CRMS_API_HOST% --port 8000 >> logs\api.log 2>&1
+:loop
+echo %DATE% %TIME% starting API on %HOST%:8000 >> logs\api.log
+".venv\Scripts\python.exe" -m uvicorn main:app --host %HOST% --port 8000 >> logs\api.log 2>&1
+echo %DATE% %TIME% API exited with code %ERRORLEVEL%, restarting in 10 s >> logs\api.log
+timeout /t 10 /nobreak > nul
+goto loop

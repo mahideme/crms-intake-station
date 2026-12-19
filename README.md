@@ -45,31 +45,35 @@ copy .env.example .env   (then fill in DATABASE_URL)
 Set up the database as above, then create a Task Scheduler task:
 
 - Name `CRMS API`; "Run whether user is logged on or not"; trigger "At startup".
-- Action: start `C:\CRMS\app\scripts\run_api.cmd`.
-- Settings: "If the task fails, restart every 1 minute", up to 999 times;
-  untick "Stop the task if it runs longer than".
+- Action: start `C:\CRMS\app\scripts\run_api.cmd`. If other PCs must reach
+  the API, add the argument `0.0.0.0` and allow port 8000 in Windows Firewall
+  for the **Private** (LAN) profile only.
+- Settings: untick "Stop the task if it runs longer than". The script itself
+  restarts the API within 10 seconds if it stops or crashes.
 
 Start it once by hand and open http://127.0.0.1:8000/health; it should say
-`"status": "ok"`. Logs go to `C:\CRMS\app\logs\api.log`.
-
-If other PCs must reach the API, set `CRMS_API_HOST=0.0.0.0` for the task and
-allow port 8000 in Windows Firewall for the **Private** (LAN) profile only.
+`"status": "ok"`. Logs go to `C:\CRMS\app\logs\api.log`. To check the
+restart, end the `python.exe` process in Task Manager: the log shows a restart
+and `/health` answers again within about 10 seconds.
 
 ### Upgrade
 
 1. Run a backup and `verify` (see Backups) and note the current version:
    `git rev-parse --short HEAD`.
-2. `git pull`, then `.venv\Scripts\pip install -r requirements.txt`.
-3. Re-run `migrate_crms.sql`, then `create_app_role.sql` (both safe to re-run).
-4. Restart the task: `schtasks /End /TN "CRMS API"` then
-   `schtasks /Run /TN "CRMS API"`. Check `/health`.
+2. Stop the API: `scripts\stop_api.cmd` (it must say "CRMS API stopped").
+   Windows locks files in use, so nothing is updated while it runs.
+3. `git switch main`, `git pull`, then `.venv\Scripts\pip install -r requirements.txt`.
+4. Re-run `migrate_crms.sql`, then `create_app_role.sql` (both safe to re-run).
+5. Start it: `schtasks /Run /TN "CRMS API"`, then check `/health`.
 
 ### Roll back
 
-1. `git checkout <the version noted in step 1>` and restart the task.
+1. `scripts\stop_api.cmd`, then `git checkout <the version noted in step 1>`
+   (this leaves `main`; the next upgrade's `git switch main` returns to it).
 2. Only if the database update broke something: restore the backup taken in
-   step 1 into a new database with `pg_restore`, point `DATABASE_URL` at it,
-   and restart. Run `restore-drill` first if unsure the backup is good.
+   step 1 into a new database with `pg_restore`, point `DATABASE_URL` at it.
+   Run `restore-drill` first if unsure the backup is good.
+3. `schtasks /Run /TN "CRMS API"` and check `/health`.
 
 ## Run the tests
 
