@@ -181,3 +181,38 @@ DROP TRIGGER IF EXISTS trg_audit_logs_no_truncate ON public.audit_logs;
 CREATE TRIGGER trg_audit_logs_no_truncate
 BEFORE TRUNCATE ON public.audit_logs
 FOR EACH STATEMENT EXECUTE FUNCTION public.prevent_audit_mutation();
+
+-- 8. Yearly child data and bank accounts (filled by scripts/import_excel.py).
+-- Same definitions as the tables already in the live crms_db, so this is a
+-- no-op there and creates them on a fresh install.
+CREATE TABLE IF NOT EXISTS public.annual_records (
+    annual_id VARCHAR(36) PRIMARY KEY,
+    child_id VARCHAR(30) NOT NULL REFERENCES public.children(child_id),
+    reporting_year INTEGER NOT NULL,
+    child_age INTEGER,
+    health_status VARCHAR(100),
+    education_level VARCHAR(100),
+    school_name VARCHAR(150),
+    father_name VARCHAR(150),
+    mother_name VARCHAR(150),
+    guardian_name VARCHAR(150),
+    means_of_income VARCHAR(150),
+    collector_name VARCHAR(100),
+    remarks TEXT,
+    data_status VARCHAR(20),
+    updated_at TIMESTAMP WITHOUT TIME ZONE
+);
+
+CREATE TABLE IF NOT EXISTS public.bank_accounts (
+    account_id VARCHAR(36) PRIMARY KEY,
+    child_id VARCHAR(30) NOT NULL UNIQUE REFERENCES public.children(child_id),
+    beneficiary_name VARCHAR(150) NOT NULL,
+    current_holder VARCHAR(150),
+    current_number VARCHAR(50),
+    current_branch VARCHAR(100),
+    proposed_holder VARCHAR(150),
+    proposed_number VARCHAR(50),
+    proposed_branch VARCHAR(100),
+    status VARCHAR(30),
+    updated_at TIMESTAMP WITHOUT TIME ZONE
+);
