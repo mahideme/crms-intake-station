@@ -100,8 +100,10 @@ def test_every_client_call_matches_the_api(client, tmp_path):
     client.bank_queue("ABY", status="needs_check")
     client.get_bank("ABY1")
     client.propose_bank("ABY1", "Guardian", "0130000000001", branch="Main")
-    client.check_bank("ABY1", False, note="wrong digits")
+    client.check_bank("ABY1", False, "2026-12-19T10:00:00+00:00", note="wrong digits")
     client.reveal_bank("ABY1", "payment list check")
+    client.get_dashboard(2026, area_code="ABY")
+    client.export_yearly(2026, "pdf")
     client.logout()
 
     public = {n for n in dir(CRMSServiceClient) if not n.startswith("_") and callable(getattr(CRMSServiceClient, n))}

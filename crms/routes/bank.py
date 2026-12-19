@@ -102,7 +102,9 @@ def propose(child_id: str, body: BankProposal, user: User = Depends(get_current_
 
 @router.post("/bank/{child_id}/check")
 def check(child_id: str, body: BankCheck, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Checker step: approve makes the proposed number current; reject drops it (a note is required)."""
+    """Checker step: the checker types the number from the bank book; approve only if it matches the proposal.
+
+    Reject drops the proposal (a note is required)."""
     require_role(user, BANK_ROLES)
     key = _key()
     child, _ = _child_in_my_regions(db, user, child_id, lock=True)
@@ -111,11 +113,19 @@ def check(child_id: str, body: BankCheck, user: User = Depends(get_current_user)
         raise HTTPException(status_code=409, detail="No proposed change waits for a check")
     if acc.proposed_by == user.user_id:
         raise HTTPException(status_code=403, detail="The person who proposed a change can't check it")
+    if acc.proposed_at != body.proposed_at:
+        raise HTTPException(status_code=409, detail="The proposal changed since you opened it; reload it first")
     if not body.approve and not body.note.strip():
         raise HTTPException(status_code=422, detail="Say why the change is rejected")
     before = {"status": acc.status, "last4": acc.current_last4, "holder": acc.current_holder}
     if body.approve:
         number = bank_crypto.decrypt(key, acc.proposed_number_enc)
+        try:
+            typed = bank_crypto.clean_number(body.number)
+        except ValueError:
+            typed = ""
+        if typed != number:
+            raise HTTPException(status_code=422, detail="The number you typed doesn't match the proposal")
         acc.current_number_enc, acc.current_last4, acc.current_number_hash = bank_crypto.sealed(key, number)
         acc.current_holder, acc.current_branch = acc.proposed_holder, acc.proposed_branch
         acc.status = "verified"

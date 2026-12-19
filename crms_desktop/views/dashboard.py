@@ -1,8 +1,12 @@
-"""Dashboard screen: counters for the current batch."""
+"""Dashboard screen: counters for the current batch, and per-area progress with exports (audit T3-5)."""
 
 from __future__ import annotations
 
+from datetime import date
+from pathlib import Path
+
 from PySide6.QtWidgets import (
+    QFileDialog,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -10,6 +14,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -56,30 +62,74 @@ class DashboardView:
 
         row2 = QHBoxLayout()
         self.report_year_spin = QSpinBox()
-        self.report_year_spin.setRange(2027, 2050)
-        self.report_year_spin.setValue(2027)
-        self.export_report_btn = QPushButton("Export Yearly Excel Report")
-        row2.addWidget(QLabel("Report Year (2027+):"))
-        row2.addWidget(self.report_year_spin)
-        row2.addWidget(self.export_report_btn)
+        self.report_year_spin.setRange(2000, 2100)
+        self.report_year_spin.setValue(date.today().year)
+        self.report_area_edit = QLineEdit()
+        self.report_area_edit.setPlaceholderText("Area (empty = all mine)")
+        self.refresh_dashboard_btn = QPushButton("Show progress")
+        self.refresh_dashboard_btn.clicked.connect(self.on_refresh_dashboard)
+        self.export_report_btn = QPushButton("Export Excel (per child)")
+        self.export_report_btn.clicked.connect(lambda: self.on_export_report("xlsx"))
+        self.export_pdf_btn = QPushButton("Export PDF (summary)")
+        self.export_pdf_btn.clicked.connect(lambda: self.on_export_report("pdf"))
+        for w in (QLabel("Year:"), self.report_year_spin, self.report_area_edit, self.refresh_dashboard_btn,
+                  self.export_report_btn, self.export_pdf_btn):
+            row2.addWidget(w)
         row2.addStretch(1)
+        self.dashboard_table = QTableWidget(0, 0)
+        self.dashboard_table.setEditTriggers(QTableWidget.NoEditTriggers)
 
         ex_layout.addLayout(row1)
         ex_layout.addLayout(row2)
+        ex_layout.addWidget(self.dashboard_table)
 
         self.activity_log = QTextEdit()
         self.activity_log.setReadOnly(True)
         self.activity_log.setPlaceholderText("Recent batch, migration, and report activity...")
 
         layout.addWidget(kpi_group)
-        layout.addWidget(excel_group)
+        layout.addWidget(excel_group, 2)
         layout.addWidget(self.activity_log, 1)
 
         # Not built yet; these used to log fake "queued" messages (audit T2-7).
-        for btn in (self.browse_legacy_btn, self.import_legacy_btn, self.export_report_btn):
+        for btn in (self.browse_legacy_btn, self.import_legacy_btn):
             btn.setEnabled(False)
             btn.setToolTip("Not available yet")
         return page
+
+    def on_refresh_dashboard(self) -> None:
+        year, area = self.report_year_spin.value(), self.report_area_edit.text().strip().upper()
+        self.runner.run(fn=lambda: self.client.get_dashboard(year, area),
+                        on_success=self._on_dashboard, on_error=self._on_error)
+
+    def _on_dashboard(self, data: dict) -> None:
+        states = sorted(data["totals"]["years"])
+        head = ["Region", "Area", "Children", *states]
+        rows = [[r["macro_region"], a["area_code"], a["children"], *[a["years"].get(s, 0) for s in states]]
+                for r in data["regions"] for a in r["areas"]]
+        rows.append(["All", "", data["totals"]["children"], *[data["totals"]["years"].get(s, 0) for s in states]])
+        t = self.dashboard_table
+        t.setColumnCount(len(head))
+        t.setHorizontalHeaderLabels(head)
+        t.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                t.setItem(i, j, QTableWidgetItem(str(value)))
+        t.resizeColumnsToContents()
+
+    def on_export_report(self, fmt: str) -> None:
+        year, area = self.report_year_spin.value(), self.report_area_edit.text().strip().upper()
+        default = f"crms_{year}_{area or 'all'}.{fmt}"
+        path, _ = QFileDialog.getSaveFileName(self, "Save export", default, f"*.{fmt}")
+        if not path:
+            return
+
+        def save():
+            Path(path).write_bytes(self.client.export_yearly(year, fmt, area))
+            return path
+
+        self.runner.run(fn=save, on_success=lambda p: self.statusBar().showMessage(f"Saved {p} (confidential)"),
+                        on_error=self._on_error)
 
     def _refresh_counters(self) -> None:
         self._save_draft()  # every change to the intake ends here, so this is the autosave point

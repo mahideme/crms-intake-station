@@ -1,6 +1,7 @@
 """Request bodies and the fixed value lists the API accepts."""
 
 import enum
+from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -140,6 +141,8 @@ class BankProposal(BaseModel):
 
 class BankCheck(BaseModel):
     approve: bool
+    proposed_at: datetime  # the proposal on the checker's screen; 409 if it has changed since
+    number: str = ""  # to approve, the checker types the full number from the bank book
     note: str = ""
 
 

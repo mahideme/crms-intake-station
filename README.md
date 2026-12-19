@@ -120,8 +120,19 @@ Account numbers are stored encrypted (AES-256-GCM); screens show only the last
 
 Without the key the API still runs; the Bank Check screen answers "Bank checks
 are off". A number changes only when one person proposes it and another
-approves it. An admin can see a full number with `POST /bank/{child}/reveal`
+approves it by typing the same full number from the bank book. A later accounts
+import leaves any account that was checked or changed in the app as it is. An admin can see a full number with `POST /bank/{child}/reveal`
 and a reason; each look is in the audit log.
+
+### Dashboard and exports
+
+The Dashboard screen shows, per area and region, how many children have this
+year's record imported, documents received, verified or failed. Organizers and
+admins can export a year as Excel (one row per child) or PDF (counts per area),
+for their own areas only. Every export is stamped "CONFIDENTIAL" with who made it
+and when, shows bank numbers masked, and is written to the audit log
+(`EXPORT_CREATED`). PDF export needs `reportlab` (in requirements.txt, so step 3
+of Upgrade installs it).
 
 ### Roll back
 

@@ -6,7 +6,8 @@ psycopg[binary]>=3.1
 pillow
 openpyxl  # scripts/import_excel.py and its tests
 alembic
-cryptography  # scripts/make_cert.py and its test
+cryptography  # scripts/make_cert.py, bank number encryption
+reportlab  # PDF exports
 python-dotenv
 python-multipart
 httpx

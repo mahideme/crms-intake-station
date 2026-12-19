@@ -209,7 +209,11 @@ class VerificationView:
                       for k, _ in PANES}
             return comp, images
 
-        self.runner.run(fn=load, on_success=self._on_comparison, on_error=self._on_error)
+        def failed(exc: Exception) -> None:
+            self.verify_mode_label.setText("Couldn't load this child's photos.")
+            self._on_error(exc)
+
+        self.runner.run(fn=load, on_success=self._on_comparison, on_error=failed)
 
     def _on_comparison(self, result) -> None:
         comp, images = result
@@ -237,7 +241,7 @@ class VerificationView:
         child_id, year, photo_id = shown
         self._verify_reset()  # one click, one decision
         self.runner.run(fn=lambda: self.client.record_verification(child_id, year, outcome, photo_id, note),
-                        on_success=self._on_verification_saved, on_error=self._on_error)
+                        on_success=self._on_verification_saved, on_error=self._on_verification_error)
 
     def on_reupload_photo(self) -> None:
         sel = self._verify_selected()
@@ -249,6 +253,10 @@ class VerificationView:
         child_id, year = sel
         self.runner.run(fn=lambda: self.client.reupload_photo(child_id, year, Path(path)),
                         on_success=self._on_verification_saved, on_error=self._on_error)
+
+    def _on_verification_error(self, exc: Exception) -> None:
+        self._on_error(exc)
+        self.on_select_verification(self.verify_list.currentItem())  # reload the photos, buttons work again
 
     def _on_verification_saved(self, res: dict) -> None:
         self.verify_note_edit.clear()

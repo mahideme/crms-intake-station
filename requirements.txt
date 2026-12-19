@@ -7,7 +7,8 @@ psycopg[binary]>=3.1
 pillow
 openpyxl  # scripts/import_excel.py
 alembic  # database migrations
-cryptography  # scripts/make_cert.py (HTTPS certificate)
+cryptography  # HTTPS certificate, bank number encryption
+reportlab  # PDF exports
 python-dotenv
 python-multipart
 # Desktop client
