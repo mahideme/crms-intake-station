@@ -98,8 +98,10 @@ class VerificationView:
         right.addWidget(self.verify_mode_label)
         panes = QHBoxLayout()
         self.verify_views: dict[str, SyncedImageView] = {}
+        self.verify_boxes: dict[str, QGroupBox] = {}
         for key, title in PANES:
             box = QGroupBox(title)
+            self.verify_boxes[key] = box
             lay = QVBoxLayout(box)
             view = SyncedImageView()
             lay.addWidget(view)
@@ -226,6 +228,9 @@ class VerificationView:
             b.setEnabled(can_decide)
         for key, view in self.verify_views.items():
             view.show_image(images[key])
+            warnings = ((comp.get(key) or {}).get("quality") or {}).get("warnings") or []
+            title = dict(PANES)[key]
+            self.verify_boxes[key].setTitle(f"{title}  (check: {', '.join(warnings)})" if warnings else title)
         self.verify_mode_label.setText(f"{comp['child_id']} {comp['reporting_year']}: {comp['mode']} comparison, "
                                        f"{len(comp['decisions'])} earlier decision(s)")
         self._verify_fit()

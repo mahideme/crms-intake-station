@@ -134,6 +134,16 @@ and when, shows bank numbers masked, and is written to the audit log
 (`EXPORT_CREATED`). PDF export needs `reportlab` (in requirements.txt, so step 3
 of Upgrade installs it).
 
+### Photo checks and duplicates
+
+Verify Photos marks a pane "check: looks blurred / too dark / too bright" from a
+quick image check (`crms/photo_quality.py`). It is advice only; the person still
+decides. The Duplicates screen lists children of one area whose names are nearly
+the same and whose birth dates don't disagree. An admin can merge the second into
+the first: its years, documents and bank account move over, its ID then points to
+the kept child (a later import follows it), and its status becomes Merged. A merge
+is refused if both have a record for the same year or different bank accounts.
+
 ### Roll back
 
 1. `scripts\stop_api.cmd`, then `git checkout <the version noted in step 1>`

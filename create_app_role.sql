@@ -39,7 +39,7 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO crms_app;
 -- Bank accounts (audit T3-4): the API reads and writes only the encrypted
 -- numbers, last 4 digits and lookup hash. The plain-text number columns, which
 -- hold numbers only between an import and scripts/encrypt_bank_numbers.py, stay
--- closed to it. Rows are never deleted by the API.
+-- closed to it. Rows are never deleted by the API (a merge moves child_id).
 REVOKE ALL ON public.bank_accounts FROM crms_app;
 GRANT SELECT (account_id, child_id, beneficiary_name, current_holder, current_branch,
               current_number_enc, current_last4, current_number_hash, proposed_holder,
@@ -49,7 +49,7 @@ GRANT SELECT (account_id, child_id, beneficiary_name, current_holder, current_br
               current_number_enc, current_last4, current_number_hash, proposed_holder,
               proposed_branch, proposed_number_enc, proposed_last4, proposed_by, proposed_at,
               checked_by, checked_at, check_note, status, updated_at),
-      UPDATE (beneficiary_name, current_holder, current_branch, current_number_enc,
+      UPDATE (child_id, beneficiary_name, current_holder, current_branch, current_number_enc,
               current_last4, current_number_hash, proposed_holder, proposed_branch,
               proposed_number_enc, proposed_last4, proposed_by, proposed_at, checked_by,
               checked_at, check_note, status, updated_at)

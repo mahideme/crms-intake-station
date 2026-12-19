@@ -230,6 +230,7 @@ def test_reimporting_accounts_leaves_checked_ones_alone(areas, monkeypatch):
     with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:
         conn.execute("UPDATE bank_accounts SET status = 'verified', current_number = NULL, current_last4 = '0009' "
                      "WHERE child_id = 'EMC1'")
+        conn.execute("UPDATE bank_accounts SET current_last4 = '0002' WHERE child_id = 'EMC2'")
     changed = workbook(areas / "acc2.xlsx", {"Sheet1": [ACCOUNT_HEAD, [1, "EMC1", "A", "H", "01300000000555", "B"],
                                                         [2, "EMC2", "C", "H", "01300000000666", "B"]]})
     report = run("accounts", changed, create_missing_children=True)

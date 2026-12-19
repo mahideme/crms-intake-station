@@ -104,6 +104,8 @@ def test_every_client_call_matches_the_api(client, tmp_path):
     client.reveal_bank("ABY1", "payment list check")
     client.get_dashboard(2026, area_code="ABY")
     client.export_yearly(2026, "pdf")
+    client.possible_duplicates("ABY")
+    client.merge_children("ABY1", "ABY2", "same child entered twice")
     client.logout()
 
     public = {n for n in dir(CRMSServiceClient) if not n.startswith("_") and callable(getattr(CRMSServiceClient, n))}

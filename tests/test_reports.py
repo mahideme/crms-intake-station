@@ -65,3 +65,13 @@ def test_pdf_summary(world):
     r = api.get("/exports/yearly.pdf?year=2026&area_code=AAA", headers=h["boss"])
     assert r.status_code == 200 and r.content.startswith(b"%PDF")
     assert api.get("/exports/yearly.pdf?year=2026", headers=h["emp"]).status_code == 403
+
+
+def test_excel_keeps_formula_like_text_as_text(world):
+    api, h = world
+    with main.SessionLocal() as db:
+        db.get(main.Child, "AAA3").full_name = "=HYPERLINK(\"x\")"
+        db.commit()
+    wb = load_workbook(io.BytesIO(api.get("/exports/yearly.xlsx?year=2026", headers=h["org"]).content))
+    cell = wb["Children"]["D5"]
+    assert cell.value == "=HYPERLINK(\"x\")" and cell.data_type == "s"

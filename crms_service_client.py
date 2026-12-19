@@ -260,3 +260,10 @@ class CRMSServiceClient:
             raise ValueError("fmt is xlsx or pdf")
         params: dict[str, Any] = {"year": year, **({"area_code": area_code} if area_code else {})}
         return self._request("GET", f"/exports/yearly.{fmt}", params=params).content
+
+    def possible_duplicates(self, area_code: str) -> list[dict[str, Any]]:
+        return self._request("GET", "/duplicates", params={"area_code": area_code}).json()
+
+    def merge_children(self, keep_id: str, duplicate_id: str, note: str) -> dict[str, Any]:
+        payload = {"duplicate_id": duplicate_id, "note": note}
+        return self._request("POST", f"/children/{keep_id}/merge", json=payload).json()
