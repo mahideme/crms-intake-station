@@ -93,6 +93,10 @@ def test_every_client_call_matches_the_api(client, tmp_path):
     client.get_next_child("b1")
     client.get_preview_bytes("d1")
     client.finish_child("bc1", outcome="failed", failure_reason="blurred")
+    client.verification_queue("ABY", 2026, state="failed")
+    client.get_comparison("ABY1", 2026)
+    client.record_verification("ABY1", 2026, "mismatch", note="different child")
+    client.reupload_photo("ABY1", 2026, photo)
     client.logout()
 
     public = {n for n in dir(CRMSServiceClient) if not n.startswith("_") and callable(getattr(CRMSServiceClient, n))}

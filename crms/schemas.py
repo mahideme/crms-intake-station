@@ -115,3 +115,17 @@ class AnnualRecordFields(BaseModel):
     means_of_income: Optional[str] = None
     collector_name: Optional[str] = None
     remarks: Optional[str] = None
+
+
+class VerificationOutcome(str, enum.Enum):
+    """The four results a verifier can record (audit T3-2). Only MATCH passes."""
+
+    MATCH = "match"
+    MISMATCH = "mismatch"  # not the same child
+    UNCLEAR = "unclear_photo"  # can't tell: blurred, dark, face hidden
+    WRONG_DOCUMENT = "wrong_document"  # not a photo of a child, or another child's file
+
+
+class VerifyRequest(BaseModel):
+    outcome: VerificationOutcome
+    note: str = ""

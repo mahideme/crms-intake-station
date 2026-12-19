@@ -212,3 +212,21 @@ class CRMSServiceClient:
         if reason is not None:
             payload["failure_reason"] = reason
         return self._request("POST", f"/employee/batch-children/{batch_child_id}/finish", json=payload).json()
+
+    # --- Photo verification (T3-2, T3-3) ---
+
+    def verification_queue(self, area_code: str, year: int, state: str = "to_verify") -> list[dict[str, Any]]:
+        params = {"area_code": area_code, "year": year, "state": state}
+        return self._request("GET", "/verification-queue", params=params).json()
+
+    def get_comparison(self, child_id: str, year: int) -> dict[str, Any]:
+        return self._request("GET", f"/verification/{child_id}/{year}").json()
+
+    def record_verification(self, child_id: str, year: int, outcome: str, note: str = "") -> dict[str, Any]:
+        payload = {"outcome": outcome, "note": note}
+        return self._request("POST", f"/verification/{child_id}/{year}", json=payload).json()
+
+    def reupload_photo(self, child_id: str, year: int, path: Path) -> dict[str, Any]:
+        with path.open("rb") as f:
+            files = {"file": (path.name, f, "application/octet-stream")}
+            return self._request("POST", f"/verification/{child_id}/{year}/photo", files=files).json()
