@@ -1,0 +1,84 @@
+"""First-time setup: database, tables, app login, first admin and .env, as the setup wizard runs them."""
+
+import os
+import uuid
+
+import psycopg
+import pytest
+from sqlalchemy.engine import make_url
+
+from crms_desktop import first_run
+from tests.conftest import TEST_DB_URL, libpq_url
+
+
+@pytest.fixture
+def settings(tmp_path):
+    url = make_url(TEST_DB_URL)
+    name = f"crms_setup_{uuid.uuid4().hex[:8]}"
+    s = first_run.HostSettings(pg_password=url.password or "", data_folder=str(tmp_path / "data"),
+                               admin_username="boss", admin_full_name="The Boss", admin_password="a-good-password",
+                               bank_key="k" * 43, pg_host=url.host or "127.0.0.1", pg_port=url.port or 5432,
+                               pg_user=url.username or "postgres", db_name=name)
+    owner = s.url(s.pg_user, s.pg_password, "postgres")
+    yield s
+    with psycopg.connect(libpq_url(owner), autocommit=True) as conn:
+        conn.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+
+
+def test_main_pc_setup_end_to_end(settings, tmp_path, monkeypatch):
+    for name in ("DATABASE_URL", "CRMS_STORAGE_ROOT"):  # create_admin sets these; put them back afterwards
+        monkeypatch.setenv(name, os.environ.get(name, ""))
+    env = tmp_path / ".env"
+    monkeypatch.setattr(first_run, "ENV_PATH", env)
+    monkeypatch.setattr(first_run, "write_env", lambda text: env.write_text(text))
+    lines = []
+    first_run.set_up_main_pc(settings, lines.append)
+
+    text = env.read_text()
+    assert "crms_app" in text and settings.pg_password not in text.split("DATABASE_URL=")[1].split("@")[0]
+    assert f"CRMS_BANK_KEY={settings.bank_key}" in text and "CRMS_API_URL=http://127.0.0.1:8000" in text
+    with psycopg.connect(libpq_url(settings.app_url)) as conn:  # the app login works and sees the admin
+        assert conn.execute("SELECT role, must_change_password FROM users WHERE username = 'boss'").fetchone() == (
+            "admin", False)
+
+    # Running it again on the same database is safe: no second database, no second admin.
+    settings.app_password = "another-random-pw"
+    first_run.set_up_main_pc(settings, lines.append)
+    assert any("already exists" in line for line in lines)
+    assert any("already has an admin" in line for line in lines)
+
+
+def test_wrong_postgres_password_is_plain(settings):
+    settings.pg_password = "certainly-wrong"
+    assert first_run.check_postgres(settings) == "PostgreSQL didn't accept that password."
+
+
+def test_bad_database_name_refused(settings):
+    settings.db_name = "crms; drop"
+    with pytest.raises(ValueError):
+        first_run.create_database(settings)
+
+
+def test_env_is_never_overwritten(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("CRMS_BANK_KEY=keep-me\n")
+    with pytest.raises(FileExistsError):
+        first_run.write_env("CRMS_BANK_KEY=new\n", env)
+    assert env.read_text() == "CRMS_BANK_KEY=keep-me\n"
+
+
+def test_needs_setup_only_without_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("CRMS_API_URL", raising=False)
+    assert first_run.needs_setup(tmp_path / ".env")
+    (tmp_path / ".env").write_text("x")
+    assert not first_run.needs_setup(tmp_path / ".env")
+
+
+def test_other_pc_env_and_certificate(tmp_path):
+    cert = tmp_path / "from-usb.crt"
+    cert.write_text("CERT")
+    placed = first_run.install_certificate(str(cert), tmp_path / "app")
+    assert open(placed).read() == "CERT"
+    text = first_run.client_env_text("https://MAINPC:8000", placed)
+    assert "CRMS_API_URL=https://MAINPC:8000" in text and f"CRMS_API_CA={placed}" in text
+    assert "DATABASE_URL" not in text and os.path.basename(placed) == "crms.crt"

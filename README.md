@@ -3,6 +3,20 @@
 FastAPI service (`main.py`) with a PostgreSQL database, and a PySide6 desktop
 client (`crms_desktop_app.py`, code in `crms_desktop/`, one module per screen) that talks only to the API.
 
+## First-time setup (the easy way)
+
+Install PostgreSQL on the main PC, then start the desktop app (`python crms_desktop_app.py`). When there
+is no `.env` yet, a setup wizard opens instead of the sign-in window:
+
+- **Main CRMS computer**: asks for the `postgres` password (used once, not saved), the data folder and the
+  first admin, makes the bank key (save it to a USB stick), then creates the database, runs the migrations,
+  creates the `crms_app` login with a random password, writes `.env` and starts the server.
+- **Another office PC**: asks for the main PC's address and its `crms.crt`, tests the connection and
+  writes `.env`.
+
+It never overwrites an existing `.env`. `python crms_desktop_app.py --setup` reopens it on a PC without one.
+The manual steps below do the same by hand.
+
 ## Set up the database
 
 Run these as the database owner (usually `postgres`):
