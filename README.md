@@ -27,6 +27,16 @@ psql -U postgres -d crms_db -c "\password crms_app"
 Copy `.env.example` to `.env` and put the `crms_app` password in `DATABASE_URL`.
 Never commit `.env`.
 
+On a new database, create the first admin once (it asks you to type the database name, and the password is hidden):
+
+```
+python scripts\create_admin.py
+```
+
+It refuses if an admin already exists. After that, the admin adds everyone else on the desktop app's **Users**
+screen (only admins see it). New users get a temporary password and must change it at first sign-in.
+Organizers and employees need an area code that exists in `region_areas`.
+
 ## Run the API
 
 ```

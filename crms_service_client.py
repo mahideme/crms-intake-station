@@ -267,3 +267,19 @@ class CRMSServiceClient:
     def merge_children(self, keep_id: str, duplicate_id: str, note: str) -> dict[str, Any]:
         payload = {"duplicate_id": duplicate_id, "note": note}
         return self._request("POST", f"/children/{keep_id}/merge", json=payload).json()
+
+    def list_users(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/admin/users").json()
+
+    def create_user(self, username: str, full_name: str, role: str, area_code: str,
+                    temporary_password: str) -> dict[str, Any]:
+        payload = {"username": username, "full_name": full_name, "role": role,
+                   "assigned_cluster": area_code or None, "temporary_password": temporary_password}
+        return self._request("POST", "/admin/users", json=payload).json()
+
+    def reset_user_password(self, user_id: str, temporary_password: str) -> dict[str, Any]:
+        payload = {"temporary_password": temporary_password}
+        return self._request("POST", f"/admin/users/{user_id}/reset-password", json=payload).json()
+
+    def set_user_active(self, user_id: str, is_active: bool) -> dict[str, Any]:
+        return self._request("POST", f"/admin/users/{user_id}/active", json={"is_active": is_active}).json()
