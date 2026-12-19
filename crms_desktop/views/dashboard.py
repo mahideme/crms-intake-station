@@ -31,15 +31,15 @@ class DashboardView:
         page = QWidget()
         layout = QVBoxLayout(page)
 
-        kpi_group = QGroupBox("Current Batch & Database Status")
+        kpi_group = QGroupBox("Current Batch && Database Status")
         grid = QGridLayout(kpi_group)
 
         self.kpi_batch_label = QLabel("Active Batch: None")
-        self.kpi_backend_label = QLabel("Backend: Unknown")
+        self.kpi_backend_label = QLabel("Server: not checked yet")
         self.kpi_imported_label = QLabel("Imported / Classified: 0 / 0")
         self.kpi_failed_label = QLabel("Failed Intake Items: 0")
 
-        self.refresh_health_btn = QPushButton("Check Backend Health")
+        self.refresh_health_btn = QPushButton("Check server")
         self.refresh_health_btn.clicked.connect(self.on_check_health)
 
         grid.addWidget(self.kpi_batch_label, 0, 0)
@@ -48,7 +48,7 @@ class DashboardView:
         grid.addWidget(self.kpi_imported_label, 1, 0)
         grid.addWidget(self.kpi_failed_label, 1, 1)
 
-        excel_group = QGroupBox("Historical Excel (Up to 2026) & Annual Excel Reports (2027+)")
+        excel_group = QGroupBox("Historical Excel (Up to 2026) && Annual Excel Reports (2027+)")
         ex_layout = QVBoxLayout(excel_group)
 
         row1 = QHBoxLayout()

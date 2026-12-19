@@ -41,12 +41,12 @@ class PairingView:
         left_panel = QVBoxLayout(left_widget)
         left_panel.setContentsMargins(0, 0, 0, 0)
 
-        queue_box = QGroupBox("Child Records & Suggested Pairs")
+        queue_box = QGroupBox("Child Records && Suggested Pairs")
         q_layout = QVBoxLayout(queue_box)
 
         q_btns = QHBoxLayout()
         self.suggest_pairs_btn = QPushButton("Suggest Pairs")
-        self.ai_pair_btn = QPushButton("AI Read & Pair")
+        self.ai_pair_btn = QPushButton("AI Read && Pair")
         self.new_pair_btn = QPushButton("+ New Record")
         self.upload_pairs_btn = QPushButton("Upload Confirmed Pairs")
         q_btns.addWidget(self.suggest_pairs_btn)
@@ -149,7 +149,7 @@ class PairingView:
         self.preview_child_id_label = QLabel("Child ID: —")
         self.preview_child_id_label.setStyleSheet("font-weight: bold;")
 
-        self.confirm_pair_btn = QPushButton("Confirm Pair & Next (Enter)")
+        self.confirm_pair_btn = QPushButton("Confirm Pair && Next (Enter)")
         self.confirm_pair_btn.setDefault(True)
 
         id_row.addWidget(QLabel("Area Prefix:"))

@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -23,6 +22,7 @@ from PySide6.QtWidgets import (
 
 import intake_sync
 from api_worker import BackgroundRunner
+from crms_desktop.messages import friendly_error, is_signed_out
 from crms_desktop.views.bank import BankView
 from crms_desktop.views.classification import ClassificationView
 from crms_desktop.views.dashboard import DashboardView
@@ -31,7 +31,7 @@ from crms_desktop.views.pairing import PairingView
 from crms_desktop.views.session import SessionView
 from crms_desktop.views.users import UsersView
 from crms_desktop.views.verification import VerificationView
-from crms_service_client import CRMSApiError, CRMSServiceClient, SessionInfo
+from crms_service_client import CRMSServiceClient, SessionInfo
 from intake_sync import IntakeItem, PairedChildRecord
 
 
@@ -54,7 +54,7 @@ class CRMSIntakeStationWindow(
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("CRMS Intake Station — Desktop")
+        self.setWindowTitle("CRMS Child Records")
         self.resize(1240, 820)
 
         self.client = CRMSServiceClient(
@@ -92,7 +92,6 @@ class CRMSIntakeStationWindow(
         self._register_shortcuts()
         self._set_workspace_enabled(False)
         self.switch_section("Dashboard")
-        self.statusBar().showMessage("Ready — sign in to connect to CRMS backend")
         self._restore_draft()
 
     def _draft_path(self) -> Path:
@@ -192,40 +191,24 @@ class CRMSIntakeStationWindow(
         return None
 
     def _build_top_bar(self) -> QGroupBox:
-        box = QGroupBox("Session & Active Reporting Cycle")
+        box = QGroupBox()
         layout = QHBoxLayout(box)
 
-        self.username_edit = QLineEdit(os.getenv("CRMS_DEFAULT_USER", ""))
-        self.username_edit.setMaximumWidth(130)
-
-        self.password_edit = QLineEdit(os.getenv("CRMS_DEFAULT_PASS", ""))
-        self.password_edit.setEchoMode(QLineEdit.Password)
-        self.password_edit.setMaximumWidth(140)
-
-        self.login_btn = QPushButton("Sign In")
-        self.logout_btn = QPushButton("Sign Out")
-        self.logout_btn.setEnabled(False)
-
+        self.session_label = QLabel("Not signed in")
+        self.session_label.setStyleSheet("font-weight: bold;")
         self.active_year_spin = QSpinBox()
         self.active_year_spin.setRange(2000, 2050)
         self.active_year_spin.setValue(2027)
         self.active_year_spin.setMaximumWidth(90)
+        self.logout_btn = QPushButton("Sign out")
+        self.logout_btn.setEnabled(False)
 
-        self.session_label = QLabel("Signed out")
-
-        layout.addWidget(QLabel("User:"))
-        layout.addWidget(self.username_edit)
-        layout.addWidget(QLabel("Password:"))
-        layout.addWidget(self.password_edit)
-        layout.addWidget(self.login_btn)
-        layout.addWidget(self.logout_btn)
-        layout.addSpacing(12)
-        layout.addWidget(QLabel("Work Year:"))
+        layout.addWidget(self.session_label, 1)
+        layout.addWidget(QLabel("Work year:"))
         layout.addWidget(self.active_year_spin)
         layout.addSpacing(12)
-        layout.addWidget(self.session_label, 1)
+        layout.addWidget(self.logout_btn)
 
-        self.login_btn.clicked.connect(self.on_login)
         self.logout_btn.clicked.connect(self.on_logout)
         return box
 
@@ -235,7 +218,7 @@ class CRMSIntakeStationWindow(
         layout = QVBoxLayout(rail)
 
         for name in self.NAV_SECTIONS:
-            btn = QPushButton(name)
+            btn = QPushButton(name.replace("&", "&&"))  # a single & would underline the next letter
             btn.setCheckable(True)
             btn.setMinimumHeight(38)
             btn.clicked.connect(lambda checked=False, section=name: self.switch_section(section))
@@ -315,16 +298,20 @@ class CRMSIntakeStationWindow(
         return page
 
     def _on_error(self, exc: Exception) -> None:
-        self.login_btn.setEnabled(True)
         self.refresh_health_btn.setEnabled(True)
         self.import_folder_btn.setEnabled(True)
         if hasattr(self, "btn_ai_classify"):
             self.btn_ai_classify.setEnabled(True)
         if hasattr(self, "ai_pair_btn"):
             self.ai_pair_btn.setEnabled(True)
-        detail = exc.detail if isinstance(exc, CRMSApiError) else str(exc)
-        self.statusBar().showMessage(f"Error: {detail}")
-        QMessageBox.critical(self, "CRMS Error", str(detail))
+        text, details = friendly_error(exc)
+        if is_signed_out(exc) and self.session is not None:
+            self._session_ended(text)
+            return
+        self.statusBar().showMessage(text.split("\n")[0])
+        box = QMessageBox(QMessageBox.Warning, "CRMS", text, QMessageBox.Ok, self)
+        box.setDetailedText(details)
+        box.exec()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         try:
