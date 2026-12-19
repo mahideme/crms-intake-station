@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 import intake_sync
 from api_worker import BackgroundRunner
+from crms_desktop.views.bank import BankView
 from crms_desktop.views.classification import ClassificationView
 from crms_desktop.views.dashboard import DashboardView
 from crms_desktop.views.pairing import PairingView
@@ -33,7 +34,7 @@ from intake_sync import IntakeItem, PairedChildRecord
 
 
 class CRMSIntakeStationWindow(
-    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, QMainWindow
+    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, BankView, QMainWindow
 ):
     NAV_SECTIONS = [
         "Dashboard",
@@ -42,6 +43,7 @@ class CRMSIntakeStationWindow(
         "Review & Process",
         "Failed Intake",
         "Verify Photos",
+        "Bank Check",
         "Settings",
     ]
 
@@ -249,6 +251,7 @@ class CRMSIntakeStationWindow(
         )
         self.pages["Failed Intake"] = self._build_failed_intake_page()
         self.pages["Verify Photos"] = self._build_verification_page()
+        self.pages["Bank Check"] = self._build_bank_page()
         self.pages["Settings"] = self._build_settings_page()
 
         for page in self.pages.values():

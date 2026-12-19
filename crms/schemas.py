@@ -3,7 +3,7 @@
 import enum
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DocType(str, enum.Enum):
@@ -128,4 +128,20 @@ class VerificationOutcome(str, enum.Enum):
 
 class VerifyRequest(BaseModel):
     outcome: VerificationOutcome
+    photo_id: str  # doc_id of the photo the verifier looked at; 409 if a newer one came in since
     note: str = ""
+
+
+class BankProposal(BaseModel):
+    holder: str = Field(min_length=1, max_length=150)
+    number: str = Field(min_length=1, max_length=40)
+    branch: str = Field(default="", max_length=100)
+
+
+class BankCheck(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+class BankReveal(BaseModel):
+    reason: str = Field(min_length=5, max_length=300)

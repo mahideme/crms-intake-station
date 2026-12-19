@@ -188,7 +188,17 @@ class VerificationView:
             self.verify_list.addItem(item)
         self.statusBar().showMessage(f"{len(rows)} child-years")
 
+    def _verify_reset(self) -> None:
+        """Nothing shown, nothing to decide: used on every new selection until its photos arrive."""
+        self._verify_shown = None  # (child_id, year, doc_id of this year's photo)
+        for view in self.verify_views.values():
+            view.show_image(None)
+        for b in self.verify_outcome_buttons:
+            b.setEnabled(False)
+        self.verify_mode_label.setText("Loading...")
+
     def on_select_verification(self, item) -> None:
+        self._verify_reset()
         if item is None:
             return
         child_id, year = item.data(Qt.UserRole)
@@ -203,6 +213,13 @@ class VerificationView:
 
     def _on_comparison(self, result) -> None:
         comp, images = result
+        if self._verify_selected() != (comp["child_id"], comp["reporting_year"]):
+            return  # a slow load for a child that is no longer selected
+        current = comp.get("current")
+        self._verify_shown = (comp["child_id"], comp["reporting_year"], current["doc_id"] if current else None)
+        can_decide = current is not None and self.verify_state_combo.currentData() != "failed"
+        for b in self.verify_outcome_buttons:
+            b.setEnabled(can_decide)
         for key, view in self.verify_views.items():
             view.show_image(images[key])
         self.verify_mode_label.setText(f"{comp['child_id']} {comp['reporting_year']}: {comp['mode']} comparison, "
@@ -210,15 +227,16 @@ class VerificationView:
         self._verify_fit()
 
     def on_record_verification(self, outcome: str) -> None:
-        sel = self._verify_selected()
-        if not sel:
+        shown = getattr(self, "_verify_shown", None)
+        if not shown or shown[:2] != self._verify_selected() or not shown[2]:
             return
         note = self.verify_note_edit.text().strip()
         if outcome != "match" and not note:
             QMessageBox.warning(self, "Note needed", "Say what is wrong before recording this outcome.")
             return
-        child_id, year = sel
-        self.runner.run(fn=lambda: self.client.record_verification(child_id, year, outcome, note),
+        child_id, year, photo_id = shown
+        self._verify_reset()  # one click, one decision
+        self.runner.run(fn=lambda: self.client.record_verification(child_id, year, outcome, photo_id, note),
                         on_success=self._on_verification_saved, on_error=self._on_error)
 
     def on_reupload_photo(self) -> None:
