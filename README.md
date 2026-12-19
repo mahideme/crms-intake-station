@@ -34,6 +34,26 @@ pip install -r requirements.txt
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
+## HTTPS on the office network
+
+The API listens on `127.0.0.1` (plain HTTP, this PC only) unless told otherwise.
+To serve other PCs, make a certificate once on the host PC with its name and fixed IP:
+
+```
+python scripts\make_cert.py HOSTPC 192.168.1.20
+```
+
+This writes `certs\crms.crt` and `certs\crms.key`. Keep the key on the host PC.
+`scripts\run_api.cmd` refuses any address other than 127.0.0.1 without these files.
+On each desktop PC, copy only `crms.crt` and set:
+
+```
+CRMS_API_URL=https://HOSTPC:8000
+CRMS_API_CA=C:\CRMS\crms.crt
+```
+
+The desktop client refuses a plain `http://` address that is not on the same PC.
+
 ## Deploy on the host PC (Windows)
 
 One-time install, as an administrator, in the folder the app will live in

@@ -56,7 +56,7 @@ def test_login_returns_user_details(world):
 
 def _client_over_testclient(tc):
     """A CRMSServiceClient whose HTTP calls go to the in-process API."""
-    c = CRMSServiceClient(base_url="http://testserver")
+    c = CRMSServiceClient(base_url="http://127.0.0.1")
     c._client = tc
     return c
 
@@ -78,7 +78,7 @@ def test_service_client_sends_failure_reason():
         seen.update(json.loads(request.content))
         return httpx.Response(200, json={"batch_child_id": "x", "work_state": "Failed"})
 
-    c = CRMSServiceClient(base_url="http://testserver")
+    c = CRMSServiceClient(base_url="http://127.0.0.1")
     c._client = httpx.Client(base_url="http://testserver", transport=httpx.MockTransport(handler))
     c.finish_child("x", outcome="failed", failure_reason="blurry")
     assert seen == {"outcome": "failed", "failure_reason": "blurry"}

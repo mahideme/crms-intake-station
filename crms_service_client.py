@@ -3,9 +3,12 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
+from urllib.parse import urlsplit
 
 import httpx
+
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 class CRMSApiError(RuntimeError):
@@ -27,9 +30,15 @@ class SessionInfo:
 
 
 class CRMSServiceClient:
-    def __init__(self, base_url: str = "http://127.0.0.1:8000", timeout: float = 30.0) -> None:
+    def __init__(
+        self, base_url: str = "http://127.0.0.1:8000", timeout: float = 30.0, verify: Union[str, bool, None] = None
+    ) -> None:
+        """verify: path of the host PC's crms.crt (CRMS_API_CA) when the API is on another PC."""
         self.base_url = base_url.rstrip("/")
-        self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
+        parts = urlsplit(self.base_url)
+        if parts.scheme != "https" and parts.hostname not in LOOPBACK:
+            raise ValueError("Use https:// for an API on another PC (README: HTTPS on the office network).")
+        self._client = httpx.Client(base_url=self.base_url, timeout=timeout, verify=verify or True)
         self._token: Optional[str] = None
         self.session: Optional[SessionInfo] = None
 
