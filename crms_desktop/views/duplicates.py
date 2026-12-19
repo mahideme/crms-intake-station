@@ -36,7 +36,10 @@ class DuplicatesView:
         self.dup_note_edit.setPlaceholderText("Why they are the same child (required)")
         self.dup_merge_btn = QPushButton("Merge second into first")
         self.dup_merge_btn.clicked.connect(self.on_merge_duplicate)
+        swap = QPushButton("Swap (keep the other)")
+        swap.clicked.connect(self.on_swap_duplicate)
         merge.addWidget(self.dup_note_edit, 1)
+        merge.addWidget(swap)
         merge.addWidget(self.dup_merge_btn)
         root.addLayout(merge)
         return page
@@ -57,6 +60,13 @@ class DuplicatesView:
             item.setData(Qt.UserRole, (p["a"], p["b"]))
             self.dup_list.addItem(item)
         self.statusBar().showMessage(f"{len(pairs)} possible duplicates")
+
+    def on_swap_duplicate(self) -> None:
+        item = self.dup_list.currentItem()
+        if item:
+            keep, dup = item.data(Qt.UserRole)
+            item.setData(Qt.UserRole, (dup, keep))
+            item.setText(f"keep {dup}, merge {keep} into it")
 
     def on_merge_duplicate(self) -> None:
         item = self.dup_list.currentItem()

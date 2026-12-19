@@ -14,8 +14,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from crms.config import ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, ORIGINALS_DIR, STAGING_DIR
-from crms.db import Batch, Child, DocumentPhoto, RegionArea, UnmatchedPhoto, User
+from crms.db import Batch, DocumentPhoto, RegionArea, UnmatchedPhoto, User
 from crms.files import safe_component
+from crms.routes.children import current_child
 from crms.schemas import CreateBatchRequest, DocType, MatchUnmatchedRequest
 from crms.security import audit, get_current_user, get_db, has_region_access, require_role
 
@@ -28,10 +29,8 @@ def propose_child_from_filename(db: Session, filename: str, area_code: str) -> O
     if not area:
         return None
     for token in candidates:
-        child = db.execute(
-            select(Child).where(Child.child_id == token, Child.area_id == area.id)
-        ).scalar_one_or_none()
-        if child:
+        child = current_child(db, token)  # follows a merge; never a Merged child
+        if child and child.area_id == area.id:
             return child.child_id
     return None
 
@@ -231,7 +230,7 @@ def match_unmatched_photo(
     if not has_region_access(db, user, up.area_code):
         raise HTTPException(status_code=403, detail="Region access denied")
 
-    child = db.execute(select(Child).where(Child.child_id == payload.child_id)).scalar_one_or_none()
+    child = current_child(db, payload.child_id)  # an old or merged ID leads to the child as it is now
     if not child:
         raise HTTPException(status_code=404, detail="Child not found")
     child_area = db.execute(select(RegionArea).where(RegionArea.id == child.area_id)).scalar_one_or_none()
