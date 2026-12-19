@@ -62,6 +62,13 @@ def start_year(child_id: str, year: int, user: User = Depends(get_current_user),
     if db.execute(select(AnnualRecord.annual_id).where(AnnualRecord.child_id == child_id,
                                                        AnnualRecord.reporting_year == year)).first():
         raise HTTPException(status_code=409, detail="That year already has a record")
+    rec = carry_forward(db, user, child_id, year)
+    db.commit()
+    return _view(rec)
+
+
+def carry_forward(db: Session, user: User, child_id: str, year: int) -> AnnualRecord:
+    """New 'imported' record for the year, copied from the latest earlier year; the caller commits."""
     prev = db.execute(select(AnnualRecord).where(AnnualRecord.child_id == child_id, AnnualRecord.reporting_year < year)
                       .order_by(AnnualRecord.reporting_year.desc()).limit(1)).scalar_one_or_none()
     carried = {f: getattr(prev, f) for f in FIELDS} if prev else {}
@@ -72,8 +79,7 @@ def start_year(child_id: str, year: int, user: User = Depends(get_current_user),
     db.add(rec)
     audit(db, user.user_id, "CHILD_YEAR_STARTED", "annual_record", rec.annual_id,
           f"{child_id} {year}" + (f", carried from {prev.reporting_year}" if prev else ""), after=carried)
-    db.commit()
-    return _view(rec)
+    return rec
 
 
 @router.patch("/children/{child_id}/years/{year}")

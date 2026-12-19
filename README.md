@@ -95,6 +95,7 @@ and `/health` answers again within about 10 seconds.
    should show nothing. Fix any rows it lists before upgrading.
    Then `alembic upgrade head` (as the database owner, see Set up the database),
    then re-run `create_app_role.sql`. Both are safe to re-run.
+   First time past migration 0005 only (bank numbers encrypted, see Bank details).
 5. Start it: `schtasks /Run /TN "CRMS API"`, then check `/health`.
 
 The API stops at start-up with a plain message if `DATABASE_URL` is missing or
@@ -102,6 +103,25 @@ the storage folders can't be written. It logs one JSON line per request to
 `<CRMS_STORAGE_ROOT>\logs\crms-api.log` (10 files of 10 MB, oldest dropped;
 set `CRMS_LOG_DIR` to move it). Each response has an `X-Request-ID` header; the
 same ID is on the log line, so a reported error can be found.
+
+### Bank details
+
+Account numbers are stored encrypted (AES-256-GCM); screens show only the last
+4 digits. Once, on the host PC:
+
+1. `python scripts\encrypt_bank_numbers.py --new-key` prints a key. Put it in
+   `.env` as `CRMS_BANK_KEY=...` and keep a second copy apart from the database
+   backups (a USB stick in a locked drawer). **Without the key the numbers are
+   lost**; with the key and a backup, anyone can read them.
+2. After `alembic upgrade head` (0005) and after every accounts import, run
+   `python scripts\encrypt_bank_numbers.py` as the database owner
+   (`CRMS_MIGRATE_DATABASE_URL`). It encrypts any plain-text number and empties
+   the plain column. The import does this itself when `CRMS_BANK_KEY` is set.
+
+Without the key the API still runs; the Bank Check screen answers "Bank checks
+are off". A number changes only when one person proposes it and another
+approves it. An admin can see a full number with `POST /bank/{child}/reveal`
+and a reason; each look is in the audit log.
 
 ### Roll back
 

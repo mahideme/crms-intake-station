@@ -30,7 +30,9 @@ Accounts: a 13-digit number starting with 13 is an Awash number that lost its
 leading 0 in Excel and gets it back. A number in no known format, or a child
 whose sheets disagree, goes on the check list CSV (it holds account numbers:
 keep it on the host PC). Bank data is readable only by the database owner, not
-by the API's crms_app login (see create_app_role.sql).
+by the API's crms_app login (see create_app_role.sql). With CRMS_BANK_KEY set the
+numbers are encrypted in the same transaction; otherwise run
+scripts/encrypt_bank_numbers.py afterwards.
 In account sheets the "Children code" column is ignored: it does not line up
 with its row in the samples. "ID Code" is used instead.
 """
@@ -540,6 +542,19 @@ def import_accounts(conn, path: str, report: Report, create_missing_children: bo
 # ---------------------------------------------------------------- main
 
 
+def encrypt_accounts(conn, report: Report) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from crms.bank_crypto import BankKeyMissing, encrypt_plaintext, load_key
+
+    try:
+        key = load_key()
+    except BankKeyMissing:
+        report.notes.append("CRMS_BANK_KEY not set: numbers stay plain text until "
+                            "scripts/encrypt_bank_numbers.py is run")
+        return
+    report.counts["accounts encrypted"] = encrypt_plaintext(conn, key)
+
+
 def run(kind: str, path: str, database_url: str, commit: bool, year: Optional[int] = None,
         create_missing_children: bool = False, check_list: Optional[str] = None) -> Report:
     report = Report()
@@ -551,6 +566,8 @@ def run(kind: str, path: str, database_url: str, commit: bool, year: Optional[in
     url = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
     with psycopg.connect(url) as conn:
         steps[kind](conn)
+        if kind == "accounts":
+            encrypt_accounts(conn, report)
         if commit:
             conn.execute(
                 "INSERT INTO audit_logs (action, entity_type, entity_id, details_json) VALUES (%s, %s, %s, %s)",

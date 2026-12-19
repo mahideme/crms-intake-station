@@ -222,11 +222,28 @@ class CRMSServiceClient:
     def get_comparison(self, child_id: str, year: int) -> dict[str, Any]:
         return self._request("GET", f"/verification/{child_id}/{year}").json()
 
-    def record_verification(self, child_id: str, year: int, outcome: str, note: str = "") -> dict[str, Any]:
-        payload = {"outcome": outcome, "note": note}
+    def record_verification(self, child_id: str, year: int, outcome: str, photo_id: str,
+                            note: str = "") -> dict[str, Any]:
+        payload = {"outcome": outcome, "photo_id": photo_id, "note": note}
         return self._request("POST", f"/verification/{child_id}/{year}", json=payload).json()
 
     def reupload_photo(self, child_id: str, year: int, path: Path) -> dict[str, Any]:
         with path.open("rb") as f:
             files = {"file": (path.name, f, "application/octet-stream")}
             return self._request("POST", f"/verification/{child_id}/{year}/photo", files=files).json()
+
+    def bank_queue(self, area_code: str, status: str = "pending_check") -> list[dict[str, Any]]:
+        return self._request("GET", "/bank-queue", params={"area_code": area_code, "status": status}).json()
+
+    def get_bank(self, child_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/bank/{child_id}").json()
+
+    def propose_bank(self, child_id: str, holder: str, number: str, branch: str = "") -> dict[str, Any]:
+        payload = {"holder": holder, "number": number, "branch": branch}
+        return self._request("POST", f"/bank/{child_id}/proposal", json=payload).json()
+
+    def check_bank(self, child_id: str, approve: bool, note: str = "") -> dict[str, Any]:
+        return self._request("POST", f"/bank/{child_id}/check", json={"approve": approve, "note": note}).json()
+
+    def reveal_bank(self, child_id: str, reason: str) -> dict[str, Any]:
+        return self._request("POST", f"/bank/{child_id}/reveal", json={"reason": reason}).json()

@@ -9,9 +9,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session
 
+from crms.child_year import change_state
 from crms.config import ORGANIZED_DIR
-from crms.db import Batch, BatchChild, Child, DocumentPhoto, Notification, RegionArea, User, utcnow
+from crms.db import AnnualRecord, Batch, BatchChild, Child, DocumentPhoto, Notification, RegionArea, User, utcnow
 from crms.files import atomic_copy, path_inside, safe_component
+from crms.routes.annual import carry_forward
+from crms.routes.verification import PHOTO_TYPES
 from crms.schemas import ConfirmBatchRequest, ConfirmDocumentRequest, DistributeBatchRequest
 from crms.security import audit, get_current_user, get_db, has_region_access, require_role
 
@@ -70,6 +73,26 @@ def confirm_document(
     return {"doc_id": doc.doc_id, "child_id": doc.child_id, "match_status": doc.match_status}
 
 
+def mark_documents_received(db: Session, user: User, confirmed: list[DocumentPhoto]) -> int:
+    """Each child with a confirmed photo this batch: its year (started if missing) goes to documents_received.
+
+    A year already further on (verified, failed, documents_received) is left alone; failed years
+    take a new photo through the re-upload in the verification screen instead."""
+    pairs = sorted({(d.child_id, d.reporting_year) for d in confirmed
+                    if d.child_id and d.reporting_year and d.doc_type in PHOTO_TYPES})
+    moved = 0
+    for child_id, year in pairs:
+        rec = db.execute(select(AnnualRecord).where(AnnualRecord.child_id == child_id,
+                                                    AnnualRecord.reporting_year == year).with_for_update()
+                         ).scalar_one_or_none()
+        if rec is None:
+            rec = carry_forward(db, user, child_id, year)
+        if (rec.data_status or "imported") == "imported":
+            change_state(db, user, rec, "documents_received", "photos confirmed in batch")
+            moved += 1
+    return moved
+
+
 @router.post("/batches/{batch_id}/confirm")
 def confirm_batch(
     batch_id: str,
@@ -118,6 +141,8 @@ def confirm_batch(
         dest = path_inside(batch_org_dir, d.standardized_filename)
         atomic_copy(Path(d.storage_path), dest, d.sha256_hash)
 
+    photos_in = mark_documents_received(db, user, confirmed)
+
     previous_stage = batch.stage
     batch.stage = "Confirmed"
     batch.issues_acknowledged = payload.acknowledge_issues or not unconfirmed
@@ -128,7 +153,7 @@ def confirm_batch(
         "BATCH_CONFIRMED",
         "batch",
         batch_id,
-        f"confirmed_docs={len(confirmed)} left_unconfirmed={len(unconfirmed)}",
+        f"confirmed_docs={len(confirmed)} left_unconfirmed={len(unconfirmed)} child_years_ready={photos_in}",
         before={"stage": previous_stage},
         after={"stage": batch.stage, "issues_acknowledged": batch.issues_acknowledged},
     )

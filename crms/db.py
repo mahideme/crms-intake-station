@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     create_engine,
@@ -198,18 +199,29 @@ class ChildCode(Base):
 
 
 class BankAccount(Base):
-    """Not readable by the API's crms_app login (create_app_role.sql); for the bank-check feature."""
+    """Bank details (audit T3-4). Numbers are only stored encrypted (crms/bank_crypto.py).
+
+    The plain-text columns current_number / proposed_number are left out on purpose: only the
+    import and scripts/encrypt_bank_numbers.py touch them, and the API login may not read them."""
 
     __tablename__ = "bank_accounts"
     account_id = Column(String(36), primary_key=True)
-    child_id = Column(String(30), ForeignKey("children.child_id"), unique=True, nullable=False)
+    child_id = Column(String(30), ForeignKey("children.child_id", onupdate="CASCADE"), unique=True, nullable=False)
     beneficiary_name = Column(String(150), nullable=False)
     current_holder = Column(String(150))
-    current_number = Column(String(50))
     current_branch = Column(String(100))
+    current_number_enc = Column(LargeBinary)
+    current_last4 = Column(String(4))
+    current_number_hash = Column(String(64))
     proposed_holder = Column(String(150))
-    proposed_number = Column(String(50))
     proposed_branch = Column(String(100))
+    proposed_number_enc = Column(LargeBinary)
+    proposed_last4 = Column(String(4))
+    proposed_by = Column(String(36), ForeignKey("users.user_id"))
+    proposed_at = Column(DateTime(timezone=True))
+    checked_by = Column(String(36), ForeignKey("users.user_id"))
+    checked_at = Column(DateTime(timezone=True))
+    check_note = Column(Text)
     status = Column(String(30))
     updated_at = Column(DateTime(timezone=True))
 

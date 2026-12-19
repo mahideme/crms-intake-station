@@ -27,15 +27,22 @@ from crms.schemas import VerificationOutcome, VerifyRequest
 from crms.security import audit, get_current_user, get_db, has_region_access, require_role
 
 router = APIRouter()
-PHOTO_TYPES = ("photo_verification", "child_photo")
+# The face photo is child_photo (intake_sync's portrait). photo_verification is the photo of the code
+# card, also used for late-matched photos; it is shown only when a year has no child_photo.
+PHOTO_TYPES = ("child_photo", "photo_verification")
+
+
+def _usable(child_id: str):
+    return ((DocumentPhoto.child_id == child_id) & DocumentPhoto.doc_type.in_(PHOTO_TYPES)
+            & DocumentPhoto.is_active_revision.is_(True) & (DocumentPhoto.match_status == "confirmed"))
 
 
 def _photo(db: Session, child_id: str, where) -> Optional[DocumentPhoto]:
     return db.execute(
         select(DocumentPhoto)
-        .where(DocumentPhoto.child_id == child_id, DocumentPhoto.doc_type.in_(PHOTO_TYPES),
-               DocumentPhoto.is_active_revision.is_(True), where)
-        .order_by(DocumentPhoto.reporting_year.desc(), DocumentPhoto.uploaded_at.desc())
+        .where(_usable(child_id), where)
+        .order_by(DocumentPhoto.reporting_year.desc(), (DocumentPhoto.doc_type == "child_photo").desc(),
+                  DocumentPhoto.uploaded_at.desc())
         .limit(1)
     ).scalar_one_or_none()
 
@@ -44,9 +51,7 @@ def _photos(db: Session, child_id: str, year: int) -> dict:
     current = _photo(db, child_id, DocumentPhoto.reporting_year == year)
     previous = _photo(db, child_id, DocumentPhoto.reporting_year < year)
     first_year = db.execute(
-        select(func.min(DocumentPhoto.reporting_year)).where(
-            DocumentPhoto.child_id == child_id, DocumentPhoto.doc_type.in_(PHOTO_TYPES),
-            DocumentPhoto.is_active_revision.is_(True), DocumentPhoto.reporting_year < year)
+        select(func.min(DocumentPhoto.reporting_year)).where(_usable(child_id), DocumentPhoto.reporting_year < year)
     ).scalar()
     first = _photo(db, child_id, DocumentPhoto.reporting_year == first_year) if first_year else None
     if first and previous and first.doc_id == previous.doc_id:
@@ -57,7 +62,8 @@ def _photos(db: Session, child_id: str, year: int) -> dict:
 def _doc_view(d: Optional[DocumentPhoto]) -> Optional[dict]:
     if not d:
         return None
-    return {"doc_id": d.doc_id, "reporting_year": d.reporting_year, "revision": d.revision_number,
+    return {"doc_id": d.doc_id, "doc_type": d.doc_type, "reporting_year": d.reporting_year,
+            "revision": d.revision_number,
             "preview_url": f"/files/{d.doc_id}/preview?size=1024"}
 
 
@@ -101,6 +107,8 @@ def record_decision(
     p = _photos(db, child_id, year)
     if not p["current"]:
         raise HTTPException(status_code=409, detail="There is no photo for this year to verify")
+    if body.photo_id != p["current"].doc_id:
+        raise HTTPException(status_code=409, detail="A newer photo came in for this child-year; reload it first")
     passed = body.outcome == VerificationOutcome.MATCH
     if not passed and not body.note.strip():
         raise HTTPException(status_code=422, detail="Say what is wrong in the note")
@@ -187,7 +195,8 @@ async def reupload_photo(
             im.verify()
         final = ORIGINALS_DIR / f"{uuid.uuid4()}{ext}"
         os.replace(staged, final)
-        old = _photo(db, child_id, DocumentPhoto.reporting_year == year)
+        # replaces this year's face photo; a code-card photo (photo_verification) stays on file
+        old = _photo(db, child_id, (DocumentPhoto.reporting_year == year) & (DocumentPhoto.doc_type == "child_photo"))
         revision = 1
         if old:
             old.is_active_revision = False
@@ -195,7 +204,7 @@ async def reupload_photo(
         doc_id = str(uuid.uuid4())
         db.add(DocumentPhoto(
             doc_id=doc_id, child_id=child_id, reporting_year=year,
-            doc_type=old.doc_type if old else "photo_verification", original_filename=file.filename or "unknown",
+            doc_type="child_photo", original_filename=file.filename or "unknown",
             standardized_filename=f"{safe_component(child_id, 'child ID')}_{year}_photo_r{revision}_{doc_id[:8]}{ext}",
             storage_path=str(final), revision_number=revision, is_active_revision=True,
             batch_id=old.batch_id if old else None, match_status="confirmed", sha256_hash=hasher.hexdigest()))

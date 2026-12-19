@@ -23,6 +23,10 @@ def test_schema_script_builds_every_orm_table_and_column(fresh_db):
     assert not problems, "\n".join(problems)
 
 
+# Left out of the model on purpose: plain-text bank numbers, closed to the API login (audit T3-4).
+NOT_MAPPED = {("bank_accounts", "current_number"), ("bank_accounts", "proposed_number")}
+
+
 def test_every_database_table_and_column_has_a_model(fresh_db):
     insp = inspect(main.engine)
     models = {t.name: {c.name for c in t.columns} for t in main.Base.metadata.sorted_tables}
@@ -34,7 +38,8 @@ def test_every_database_table_and_column_has_a_model(fresh_db):
             problems.append(f"table {name} has no model")
             continue
         problems += [f"{name}.{c['name']} has no model column"
-                     for c in insp.get_columns(name, schema="public") if c["name"] not in models[name]]
+                     for c in insp.get_columns(name, schema="public")
+                     if c["name"] not in models[name] and (name, c["name"]) not in NOT_MAPPED]
     assert not problems, "\n".join(problems)
 
 
