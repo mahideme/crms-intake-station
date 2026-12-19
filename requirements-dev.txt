@@ -11,6 +11,7 @@ python-dotenv
 python-multipart
 httpx
 numpy  # imported by ai_assistant, which the OCR tests load
+PySide6  # tests/test_desktop_smoke.py builds the desktop window offscreen
 pytest
 ruff
 pip-audit

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ssl
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,8 @@ class CRMSServiceClient:
         parts = urlsplit(self.base_url)
         if parts.scheme != "https" and parts.hostname not in LOOPBACK:
             raise ValueError("Use https:// for an API on another PC (README: HTTPS on the office network).")
+        if isinstance(verify, str):
+            verify = ssl.create_default_context(cafile=verify)
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, verify=verify or True)
         self._token: Optional[str] = None
         self.session: Optional[SessionInfo] = None

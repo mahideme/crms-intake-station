@@ -1,6 +1,5 @@
 """Audit entries carry before/after values, and child record reads are logged (audit T2-3)."""
 
-import json
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -12,7 +11,7 @@ from factories import add_area, add_batch, add_doc, add_user, login_headers
 def _entries(action):
     with main.SessionLocal() as db:
         rows = db.execute(select(main.AuditLog).where(main.AuditLog.action == action)).scalars().all()
-        return [json.loads(r.details_json) if r.details_json else {} for r in rows]
+        return [r.details_json or {} for r in rows]
 
 
 def test_doc_confirm_records_before_and_after(fresh_db):

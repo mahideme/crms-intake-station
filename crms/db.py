@@ -13,14 +13,15 @@ from sqlalchemy import (
     Text,
     create_engine,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from crms.config import DATABASE_URL
 
 
 def utcnow() -> datetime:
-    """Current UTC time, naive, because every timestamp column stores naive UTC (audit T2-8)."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    """Current time in UTC, time-zone aware; every timestamp column is timestamptz (audit T2-8)."""
+    return datetime.now(timezone.utc)
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
@@ -47,7 +48,7 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     password_hash = Column(String(255))
     failed_attempts = Column(Integer, default=0, nullable=False)
-    locked_until = Column(DateTime)
+    locked_until = Column(DateTime(timezone=True))
     must_change_password = Column(Boolean, default=False, nullable=False)
 
 
@@ -55,10 +56,10 @@ class SessionRecord(Base):
     __tablename__ = "sessions"
     session_token = Column(String(128), primary_key=True)
     user_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
-    created_at = Column(DateTime, default=utcnow, nullable=False)
-    last_seen_at = Column(DateTime, default=utcnow, nullable=False)
-    expires_at = Column(DateTime, nullable=False)
-    revoked_at = Column(DateTime)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_seen_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True))
 
 
 class Child(Base):
@@ -85,11 +86,11 @@ class Batch(Base):
     work_status = Column(String(20))
     assigned_user_id = Column(String(36), ForeignKey("users.user_id"))
     issues_acknowledged = Column(Boolean, default=False, nullable=False)
-    confirmed_at = Column(DateTime)
-    distributed_at = Column(DateTime)
-    completed_at = Column(DateTime)
+    confirmed_at = Column(DateTime(timezone=True))
+    distributed_at = Column(DateTime(timezone=True))
+    completed_at = Column(DateTime(timezone=True))
     completed_by = Column(String(36), ForeignKey("users.user_id"))
-    created_at = Column(DateTime, default=utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class BatchChild(Base):
@@ -101,7 +102,7 @@ class BatchChild(Base):
     work_state = Column(String(20), default="Pending", nullable=False)
     failure_reason = Column(Text)
     processed_by = Column(String(36), ForeignKey("users.user_id"))
-    processed_at = Column(DateTime)
+    processed_at = Column(DateTime(timezone=True))
 
 
 class DocumentPhoto(Base):
@@ -115,7 +116,7 @@ class DocumentPhoto(Base):
     storage_path = Column(String(500), nullable=False)
     revision_number = Column(Integer, default=1)
     is_active_revision = Column(Boolean, default=True)
-    uploaded_at = Column(DateTime, default=utcnow)
+    uploaded_at = Column(DateTime(timezone=True), default=utcnow)
     batch_id = Column(String(36), ForeignKey("batches.batch_id"))
     match_status = Column(String(20), default="unassociated", nullable=False)
     idempotency_key = Column(String(100), unique=True)
@@ -131,7 +132,7 @@ class UnmatchedPhoto(Base):
     reporting_year = Column(Integer, nullable=False)
     reason = Column(String(255))
     uploaded_by = Column(String(50))
-    uploaded_at = Column(DateTime, default=utcnow)
+    uploaded_at = Column(DateTime(timezone=True), default=utcnow)
     is_resolved = Column(Boolean, default=False)
     matched_child_id = Column(String(30))
 
@@ -152,8 +153,8 @@ class AuditLog(Base):
     action = Column(String(80), nullable=False)
     entity_type = Column(String(50), nullable=False)
     entity_id = Column(String(64), nullable=False)
-    details_json = Column(Text)
-    created_at = Column(DateTime, default=utcnow, nullable=False)
+    details_json = Column(JSONB)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class Notification(Base):
@@ -162,7 +163,7 @@ class Notification(Base):
     recipient_user_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
     message = Column(Text, nullable=False)
     is_read = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class AnnualRecord(Base):
@@ -181,7 +182,7 @@ class AnnualRecord(Base):
     collector_name = Column(String(100))
     remarks = Column(Text)
     data_status = Column(String(20))
-    updated_at = Column(DateTime)
+    updated_at = Column(DateTime(timezone=True))
 
 
 class BankAccount(Base):
@@ -198,7 +199,7 @@ class BankAccount(Base):
     proposed_number = Column(String(50))
     proposed_branch = Column(String(100))
     status = Column(String(30))
-    updated_at = Column(DateTime)
+    updated_at = Column(DateTime(timezone=True))
 
 
 class PhotoVerification(Base):
@@ -211,4 +212,4 @@ class PhotoVerification(Base):
     failure_reason = Column(String(100))
     remarks = Column(Text)
     verified_by = Column(String(36), ForeignKey("users.user_id"))
-    verified_at = Column(DateTime)
+    verified_at = Column(DateTime(timezone=True))

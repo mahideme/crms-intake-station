@@ -92,11 +92,19 @@ and `/health` answers again within about 10 seconds.
    then re-run `create_app_role.sql`. Both are safe to re-run.
 5. Start it: `schtasks /Run /TN "CRMS API"`, then check `/health`.
 
+The API stops at start-up with a plain message if `DATABASE_URL` is missing or
+the storage folders can't be written. It logs one JSON line per request to
+`<CRMS_STORAGE_ROOT>\logs\crms-api.log` (10 files of 10 MB, oldest dropped;
+set `CRMS_LOG_DIR` to move it). Each response has an `X-Request-ID` header; the
+same ID is on the log line, so a reported error can be found.
+
 ### Roll back
 
 1. `scripts\stop_api.cmd`, then `git checkout <the version noted in step 1>`
    (this leaves `main`; the next upgrade's `git switch main` returns to it).
-2. Only if the database update broke something: restore the backup taken in
+2. If the upgrade ran a database migration (`alembic history` shows one newer than
+   the old version; for example 0002 changed every time column), the old code
+   cannot use the new database: restore the backup taken in
    step 1 into a new database with `pg_restore`, point `DATABASE_URL` at it.
    Run `restore-drill` first if unsure the backup is good.
 3. `schtasks /Run /TN "CRMS API"` and check `/health`.
