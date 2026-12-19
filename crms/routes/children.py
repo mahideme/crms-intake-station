@@ -1,6 +1,7 @@
 """Child transfers with code history (audit T1-4) and child-year state changes (T1-5)."""
 
 import re
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, text, update
@@ -21,6 +22,17 @@ def _child_in_my_regions(db: Session, user: User, child_id: str, lock: bool = Fa
     if not child or not area or not has_region_access(db, user, area.area_code):
         raise HTTPException(status_code=404, detail="Child not found in your regions")
     return child, area
+
+
+def current_child(db: Session, child_id: str) -> Optional[Child]:
+    """The child an ID stands for today: itself, or where child_codes sends it (transfer, merge).
+
+    A Merged child is never returned; its ID leads to the child it was merged into."""
+    child = db.get(Child, child_id)
+    if child is None or child.status == "Merged":
+        moved = db.execute(select(ChildCode.child_id).where(ChildCode.old_code == child_id)).scalar_one_or_none()
+        child = db.get(Child, moved) if moved else None
+    return child if child is not None and child.status != "Merged" else None
 
 
 def next_code(db: Session, area_code: str) -> str:
@@ -50,6 +62,8 @@ def transfer_child(
     if not body.reason.strip():
         raise HTTPException(status_code=422, detail="A reason is required")
     child, old_area = _child_in_my_regions(db, user, child_id, lock=True)
+    if child.status == "Merged":
+        raise HTTPException(status_code=409, detail="This child was merged into another; transfer that one")
     new_area = db.execute(
         select(RegionArea).where(RegionArea.area_code == body.to_area_code, RegionArea.is_active.is_(True))
     ).scalar_one_or_none()

@@ -79,6 +79,11 @@ def merge(keep_id: str, body: MergeRequest, user: User = Depends(get_current_use
     both = sorted(years(keep_id) & years(dup_id))
     if both:
         raise HTTPException(status_code=409, detail=f"Both have a record for {both}; fix or remove one first")
+    shared_batch = db.execute(text(
+        "SELECT a.batch_id FROM batch_children a JOIN batch_children b ON a.batch_id = b.batch_id "
+        "WHERE a.child_id = :k AND b.child_id = :d LIMIT 1"), {"k": keep_id, "d": dup_id}).scalar()
+    if shared_batch:
+        raise HTTPException(status_code=409, detail=f"Both are in batch {shared_batch}; finish that batch first")
     acc_keep, acc_dup = (db.execute(select(BankAccount).where(BankAccount.child_id == c)).scalar_one_or_none()
                          for c in (keep_id, dup_id))
     if acc_keep and acc_dup:
@@ -93,6 +98,9 @@ def merge(keep_id: str, body: MergeRequest, user: User = Depends(get_current_use
                             "birth_date": dup.birth_date, "status": dup.status}}
     db.execute(text("UPDATE annual_records SET child_id = :k WHERE child_id = :d"), {"k": keep_id, "d": dup_id})
     db.execute(text("UPDATE child_codes SET child_id = :k WHERE child_id = :d"), {"k": keep_id, "d": dup_id})
+    # unmatched_photos only stores the ID as text (no foreign key), like in a transfer
+    db.execute(text("UPDATE unmatched_photos SET matched_child_id = :k WHERE matched_child_id = :d"),
+               {"k": keep_id, "d": dup_id})
     fks = db.execute(text(
         "SELECT c.conrelid::regclass::text, a.attname FROM pg_constraint c "
         "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] "

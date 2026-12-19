@@ -92,3 +92,38 @@ def test_api_login_may_move_a_bank_account(fresh_db):
         conn.execute("UPDATE bank_accounts SET child_id = child_id WHERE false")
     with psycopg.connect(libpq_url(TEST_DB_URL)) as conn:
         assert conn.execute("SELECT 1").fetchone() == (1,)
+
+
+def test_after_merge_old_id_leads_to_kept_child(world):
+    api, h = world
+    with main.SessionLocal() as db:
+        db.add(main.UnmatchedPhoto(id="u1", original_filename="AAA2.jpg", storage_path="/x", area_code="AAA",
+                                   reporting_year=2026, matched_child_id="AAA2", is_resolved=True))
+        db.add(main.UnmatchedPhoto(id="u2", original_filename="y.jpg", storage_path="/y", area_code="AAA",
+                                   reporting_year=2026))
+        db.commit()
+    assert api.post("/children/AAA1/merge", json={"duplicate_id": "AAA2", "note": "same child"},
+                    headers=h["boss"]).status_code == 200
+    with main.SessionLocal() as db:
+        assert db.get(main.UnmatchedPhoto, "u1").matched_child_id == "AAA1"
+        from crms.routes.batches import propose_child_from_filename
+
+        assert propose_child_from_filename(db, "AAA2_photo.jpg", "AAA") == "AAA1"
+    r = api.post("/unmatched-photos/u2/match", json={"child_id": "AAA2"}, headers=h["org"])
+    assert r.status_code == 200 and r.json()["matched_child_id"] == "AAA1"
+    t = api.post("/children/AAA2/transfer", json={"to_area_code": "BBB", "reason": "moved"}, headers=h["boss"])
+    assert t.status_code == 409
+
+
+def test_merge_refuses_children_in_the_same_batch(world):
+    api, h = world
+    from factories import add_batch
+
+    with main.SessionLocal() as db:
+        batch = add_batch(db, "AAA")
+        for i, child in enumerate(("AAA1", "AAA2")):
+            db.add(main.BatchChild(batch_child_id=str(uuid.uuid4()), batch_id=batch.batch_id, child_id=child,
+                                   sort_order=i))
+        db.commit()
+    r = api.post("/children/AAA1/merge", json={"duplicate_id": "AAA2", "note": "same child"}, headers=h["boss"])
+    assert r.status_code == 409 and "batch" in r.text
