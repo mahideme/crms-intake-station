@@ -199,8 +199,7 @@ class RunPage(QWizardPage):
 
         def work() -> None:
             first_run.set_up_main_pc(settings, emit)
-            emit("Starting the CRMS server…")
-            first_run.start_local_server()
+            first_run.ensure_server(emit)
 
         self.runner.run(fn=work, on_success=self._finished, on_error=self._failed)
 

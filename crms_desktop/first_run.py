@@ -189,6 +189,38 @@ def set_up_main_pc(s: HostSettings, report: Callable[[str], None]) -> None:
     report("Done.")
 
 
+def server_answers(seconds: float, url: str = LOCAL_API_URL) -> bool:
+    """True once the API on this PC answers /health (the installer's task picks up a new .env within 10 s)."""
+    import time
+
+    import httpx
+
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            if httpx.get(f"{url}/health", timeout=3).status_code == 200:
+                return True
+        except httpx.HTTPError:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(1)
+
+
+def ensure_server(report: Callable[[str], None]) -> None:
+    report("Waiting for the CRMS server…")
+    if server_answers(20):
+        report("The CRMS server is running.")
+        return
+    report("Starting the CRMS server…")
+    start_local_server()
+    if server_answers(40):
+        report("The CRMS server is running.")
+    else:
+        report("The CRMS server didn't answer yet. If signing in fails, restart this computer, "
+               f"or look at {APP_ROOT / 'logs' / 'api.log'}.")
+
+
 def start_local_server() -> None:
     """Start the API on this PC in the background (the installer also starts it at every boot)."""
     logs = APP_ROOT / "logs"

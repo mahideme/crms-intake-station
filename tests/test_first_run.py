@@ -82,3 +82,14 @@ def test_other_pc_env_and_certificate(tmp_path):
     text = first_run.client_env_text("https://MAINPC:8000", placed)
     assert "CRMS_API_URL=https://MAINPC:8000" in text and f"CRMS_API_CA={placed}" in text
     assert "DATABASE_URL" not in text and os.path.basename(placed) == "crms.crt"
+
+
+def test_ensure_server_starts_it_only_when_not_running(monkeypatch):
+    answers, started, lines = [False, True], [], []
+    monkeypatch.setattr(first_run, "server_answers", lambda seconds: answers.pop(0))
+    monkeypatch.setattr(first_run, "start_local_server", lambda: started.append(1))
+    first_run.ensure_server(lines.append)
+    assert started == [1] and lines[-1] == "The CRMS server is running."
+    answers[:] = [True]
+    first_run.ensure_server(lines.append)
+    assert started == [1]

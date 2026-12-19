@@ -55,7 +55,7 @@ def test_run_page_finishes_and_retries(wiz, monkeypatch):
             raise RuntimeError("PostgreSQL isn't answering")
 
     monkeypatch.setattr(first_run, "set_up_main_pc", fake_setup)
-    monkeypatch.setattr(first_run, "start_local_server", lambda: None)
+    monkeypatch.setattr(first_run, "ensure_server", lambda report: report("The CRMS server is running."))
     wiz.database.pg_password.setText("pg")
     page = wiz.run_page
     page.initializePage()
