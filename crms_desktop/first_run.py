@@ -1,0 +1,236 @@
+"""First-time setup steps, used by the setup wizard (no Qt here, so they can be tested on their own).
+
+On the main PC: create the database, run the migrations, create the crms_app login with a random password,
+make the bank key, write .env and add the first admin. On another office PC: write .env with the server's
+address and certificate. The PostgreSQL owner password is used once and never saved.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+ENV_PATH = APP_ROOT / ".env"
+DB_NAME_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+LOCAL_API_URL = "http://127.0.0.1:8000"
+
+
+def needs_setup(env_path: Path = ENV_PATH) -> bool:
+    """No .env and no server address in the environment: this PC was never set up."""
+    return not env_path.exists() and not os.getenv("CRMS_API_URL")
+
+
+@dataclass
+class HostSettings:
+    pg_password: str
+    data_folder: str
+    admin_username: str
+    admin_full_name: str
+    admin_password: str
+    bank_key: str
+    pg_host: str = "127.0.0.1"
+    pg_port: int = 5432
+    pg_user: str = "postgres"
+    db_name: str = "crms_db"
+    app_password: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+
+    def url(self, user: str, password: str, database: str) -> str:
+        from sqlalchemy.engine import URL
+
+        return URL.create("postgresql+psycopg", username=user, password=password, host=self.pg_host,
+                          port=self.pg_port, database=database).render_as_string(hide_password=False)
+
+    @property
+    def owner_url(self) -> str:
+        return self.url(self.pg_user, self.pg_password, self.db_name)
+
+    @property
+    def app_url(self) -> str:
+        return self.url("crms_app", self.app_password, self.db_name)
+
+
+def _libpq(url: str) -> str:
+    return url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
+def check_postgres(s: HostSettings) -> Optional[str]:
+    """None if the PostgreSQL owner can sign in; otherwise the reason in plain words."""
+    import psycopg
+
+    try:
+        with psycopg.connect(_libpq(s.url(s.pg_user, s.pg_password, "postgres")), connect_timeout=5):
+            return None
+    except psycopg.OperationalError as exc:
+        text = str(exc)
+        if "password authentication failed" in text:
+            return "PostgreSQL didn't accept that password."
+        if "Connection refused" in text or "could not connect" in text or "timeout" in text:
+            return (f"PostgreSQL isn't answering on {s.pg_host}:{s.pg_port}. "
+                    "Check that PostgreSQL is installed and its service is running.")
+        return f"Can't sign in to PostgreSQL: {text.strip()}"
+
+
+def create_database(s: HostSettings) -> bool:
+    """Create the database if it doesn't exist. True if it was created."""
+    import psycopg
+    from psycopg import sql
+
+    if not DB_NAME_RE.fullmatch(s.db_name):
+        raise ValueError("The database name may use only small letters, digits and _.")
+    with psycopg.connect(_libpq(s.url(s.pg_user, s.pg_password, "postgres")), autocommit=True) as conn:
+        if conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (s.db_name,)).fetchone():
+            return False
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(s.db_name)))
+        return True
+
+
+def run_migrations(s: HostSettings) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(APP_ROOT / "alembic.ini"))
+    cfg.cmd_opts = type("Opts", (), {"x": [f"url={s.owner_url}"]})()
+    command.upgrade(cfg, "head")
+
+
+def create_app_login(s: HostSettings) -> None:
+    """create_app_role.sql, then give crms_app the new random password."""
+    import psycopg
+    from psycopg import sql
+
+    with psycopg.connect(_libpq(s.owner_url), autocommit=True) as conn:
+        conn.execute((APP_ROOT / "create_app_role.sql").read_text(encoding="utf-8"))
+        conn.execute(sql.SQL("ALTER ROLE crms_app PASSWORD {}").format(sql.Literal(s.app_password)))
+
+
+def host_env_text(s: HostSettings) -> str:
+    return (
+        "# Written by the CRMS setup wizard. Keep this file private: it holds passwords and the bank key.\n"
+        f"DATABASE_URL={s.app_url}\n"
+        f"CRMS_STORAGE_ROOT={s.data_folder}\n"
+        f"CRMS_API_URL={LOCAL_API_URL}\n"
+        f"CRMS_BANK_KEY={s.bank_key}\n"
+    )
+
+
+def client_env_text(api_url: str, ca_path: str) -> str:
+    return (
+        "# Written by the CRMS setup wizard on an office PC that uses the main CRMS PC.\n"
+        f"CRMS_API_URL={api_url}\n"
+        f"CRMS_API_CA={ca_path}\n"
+    )
+
+
+def write_env(text: str, env_path: Path = ENV_PATH) -> None:
+    """Never overwrites: a second setup must not lose an existing bank key or password."""
+    with open(env_path, "x", encoding="utf-8") as f:
+        f.write(text)
+
+
+def create_admin(s: HostSettings) -> None:
+    os.environ["DATABASE_URL"] = s.app_url  # crms.db reads these when first imported
+    os.environ["CRMS_STORAGE_ROOT"] = s.data_folder
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    spec = importlib.util.spec_from_file_location("create_admin", APP_ROOT / "scripts" / "create_admin.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    engine = create_engine(s.app_url)
+    try:
+        with Session(engine) as db:
+            result = module.create_first_admin(db, s.admin_username, s.admin_full_name, s.admin_password)
+            if isinstance(result, str):
+                raise ValueError(result)
+            db.commit()
+    finally:
+        engine.dispose()
+
+
+def install_certificate(source: str, app_root: Path = APP_ROOT) -> str:
+    """Copy the main PC's crms.crt next to the app; returns where it now is."""
+    target = app_root / "certs" / "crms.crt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if Path(source).resolve() != target.resolve():
+        shutil.copyfile(source, target)
+    return str(target)
+
+
+def set_up_main_pc(s: HostSettings, report: Callable[[str], None]) -> None:
+    """All main-PC steps in order. Safe to retry after a failure: each step checks what's already there."""
+    report("Checking PostgreSQL…")
+    problem = check_postgres(s)
+    if problem:
+        raise RuntimeError(problem)
+    Path(s.data_folder).mkdir(parents=True, exist_ok=True)
+    report("Creating the database…" if create_database(s) else f"Database {s.db_name} already exists, using it.")
+    report("Creating the tables…")
+    run_migrations(s)
+    report("Creating the app's own database login…")
+    create_app_login(s)
+    report("Adding the first admin…")
+    try:
+        create_admin(s)
+    except ValueError as exc:
+        if not str(exc).startswith("An admin already exists"):
+            raise
+        report("This database already has an admin: sign in as that admin (your new admin wasn't added).")
+    report("Saving the settings…")
+    write_env(host_env_text(s))
+    report("Done.")
+
+
+def server_answers(seconds: float, url: str = LOCAL_API_URL) -> bool:
+    """True once the API on this PC answers /health (the installer's task picks up a new .env within 10 s)."""
+    import time
+
+    import httpx
+
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            if httpx.get(f"{url}/health", timeout=3).status_code == 200:
+                return True
+        except httpx.HTTPError:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(1)
+
+
+def ensure_server(report: Callable[[str], None]) -> None:
+    report("Waiting for the CRMS server…")
+    if server_answers(20):
+        report("The CRMS server is running.")
+        return
+    report("Starting the CRMS server…")
+    start_local_server()
+    if server_answers(40):
+        report("The CRMS server is running.")
+    else:
+        report("The CRMS server didn't answer yet. If signing in fails, restart this computer, "
+               f"or look at {APP_ROOT / 'logs' / 'api.log'}.")
+
+
+def start_local_server() -> None:
+    """Start the API on this PC in the background (the installer also starts it at every boot)."""
+    logs = APP_ROOT / "logs"
+    logs.mkdir(exist_ok=True)
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS  # type: ignore[attr-defined]
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    with open(logs / "api.log", "ab") as log:
+        subprocess.Popen([str(python), "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000"],
+                         cwd=APP_ROOT, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)

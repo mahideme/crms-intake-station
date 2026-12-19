@@ -45,3 +45,27 @@ jobs:
         env:
           CRMS_MIGRATE_DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/crms_test
       - run: pg_dump --version && pytest -q
+
+  windows-install:
+    # Runs the real installer on a Windows machine: Python environment, icons, and the server task.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CRMS as the main computer
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -Role main -Quiet
+      - name: Check what the installer left behind
+        shell: powershell
+        run: |
+          .venv\Scripts\python.exe -c "import PySide6.QtWidgets, fastapi, crms_desktop.setup_wizard; print('imports ok')"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "$env:PUBLIC\Desktop\CRMS.lnk")) { throw "no desktop icon" }
+          $task = Get-ScheduledTask -TaskName "CRMS API"
+          if ($task.Principal.UserId -ne "SYSTEM") { throw "task does not run as SYSTEM" }
+          if ($task.Triggers[0].CimClass.CimClassName -ne "MSFT_TaskBootTrigger") { throw "task does not start at boot" }
+      - name: Running it again (an update) also works
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -Role other -Quiet
