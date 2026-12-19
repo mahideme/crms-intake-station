@@ -25,7 +25,7 @@ def dashboard(db: Session, area_codes: list[str], year: int) -> dict:
         .join(Child, Child.area_id == RegionArea.id)
         .outerjoin(AnnualRecord, and_(AnnualRecord.child_id == Child.child_id, AnnualRecord.reporting_year == year))
         .outerjoin(BankAccount, BankAccount.child_id == Child.child_id)
-        .where(RegionArea.area_code.in_(area_codes))
+        .where(RegionArea.area_code.in_(area_codes), Child.status.is_distinct_from("Merged"))
         .group_by(RegionArea.macro_region, RegionArea.area_code, AnnualRecord.data_status, BankAccount.status)
     ).all()
     areas: dict[str, dict] = {}
@@ -61,6 +61,6 @@ def yearly_rows(db: Session, area_codes: list[str], year: int) -> list[tuple]:
         .join(Child, Child.area_id == RegionArea.id)
         .outerjoin(AnnualRecord, and_(AnnualRecord.child_id == Child.child_id, AnnualRecord.reporting_year == year))
         .outerjoin(BankAccount, BankAccount.child_id == Child.child_id)
-        .where(RegionArea.area_code.in_(area_codes))
+        .where(RegionArea.area_code.in_(area_codes), Child.status.is_distinct_from("Merged"))
         .order_by(RegionArea.macro_region, RegionArea.area_code, Child.child_id)
     ).all()

@@ -526,7 +526,9 @@ def import_accounts(conn, path: str, report: Report, create_missing_children: bo
             "current_branch, status, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, now()) "
             "ON CONFLICT (child_id) DO UPDATE SET beneficiary_name = EXCLUDED.beneficiary_name, "
             "current_holder = EXCLUDED.current_holder, current_number = EXCLUDED.current_number, "
-            "current_branch = EXCLUDED.current_branch, status = EXCLUDED.status, updated_at = now() "
+            "current_branch = EXCLUDED.current_branch, status = EXCLUDED.status, updated_at = now(), "
+            # the encrypt step fills these again from the new number; an empty number leaves none on file
+            "current_number_enc = NULL, current_last4 = NULL, current_number_hash = NULL "
             "WHERE coalesce(bank_accounts.status, 'imported') IN ('imported', 'needs_check') "
             "AND bank_accounts.proposed_by IS NULL AND bank_accounts.checked_by IS NULL "
             "RETURNING (xmax = 0)",

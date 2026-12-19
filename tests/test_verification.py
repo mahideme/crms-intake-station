@@ -82,7 +82,8 @@ def test_fail_then_reupload_then_verify(world):
     up = c.post("/verification/AAA1/2026/photo", files={"file": ("new.jpg", _jpeg(), "image/jpeg")},
                 headers=h["employee"])
     assert up.status_code == 200, up.text
-    assert up.json() == {"doc_id": up.json()["doc_id"], "revision": 2, "data_status": "documents_received"}
+    assert (up.json()["revision"], up.json()["data_status"]) == (2, "documents_received")
+    assert up.json()["quality"]["warnings"] == ["looks blurred"]  # a plain red square has no edges
     ready = c.get("/verification-queue?area_code=AAA&year=2026", headers=h["employee"]).json()
     assert [(q["child_id"], q["badge"]) for q in ready] == [("AAA1", "Ready for re-verification"), ("AAA2", None)]
     with main.SessionLocal() as db:

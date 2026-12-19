@@ -18,6 +18,7 @@ from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from crms import photo_quality
 from crms.child_year import UPLOADERS, VERIFIERS, change_state
 from crms.config import ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, ORIGINALS_DIR, STAGING_DIR
 from crms.db import AnnualRecord, Child, DocumentPhoto, PhotoVerification, RegionArea, User, utcnow
@@ -63,7 +64,7 @@ def _doc_view(d: Optional[DocumentPhoto]) -> Optional[dict]:
     if not d:
         return None
     return {"doc_id": d.doc_id, "doc_type": d.doc_type, "reporting_year": d.reporting_year,
-            "revision": d.revision_number,
+            "revision": d.revision_number, "quality": photo_quality.check(Path(d.storage_path)),
             "preview_url": f"/files/{d.doc_id}/preview?size=1024"}
 
 
@@ -212,7 +213,8 @@ async def reupload_photo(
               before={"doc_id": old.doc_id if old else None}, after={"revision": revision})
         change_state(db, user, rec, "documents_received")
         db.commit()
-        return {"doc_id": doc_id, "revision": revision, "data_status": rec.data_status}
+        return {"doc_id": doc_id, "revision": revision, "data_status": rec.data_status,
+                "quality": photo_quality.check(final)}
     except BaseException:
         db.rollback()
         staged.unlink(missing_ok=True)

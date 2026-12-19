@@ -62,6 +62,9 @@ def export_xlsx(year: int, area_code: Optional[str] = None, user: User = Depends
     rows = reports.yearly_rows(db, areas, year)
     for r in rows:
         ws.append([*r[:13], masked(r[13]), r[14]])
+        for cell in ws[ws.max_row]:
+            if isinstance(cell.value, str) and cell.value.startswith("="):
+                cell.data_type = "s"  # a name typed as "=..." stays text, never a formula
     summary = wb.create_sheet("Summary")
     summary.append([stamp])
     summary["A1"].font = Font(bold=True, color="C00000")
@@ -74,7 +77,7 @@ def export_xlsx(year: int, area_code: Optional[str] = None, user: User = Depends
                             *[a["years"].get(s, 0) for s in states]])
     summary.append(["All", "", data["totals"]["children"], *[data["totals"]["years"].get(s, 0) for s in states]])
     for sheet in (ws, summary):
-        sheet.oddHeader.center.text = stamp
+        sheet.oddHeader.center.text = stamp.replace("&", "&&")  # & starts a format code in Excel headers
         sheet.oddFooter.center.text = "Page &P of &N"
         sheet.freeze_panes = "A3"
     buf = io.BytesIO()

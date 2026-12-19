@@ -26,6 +26,7 @@ from api_worker import BackgroundRunner
 from crms_desktop.views.bank import BankView
 from crms_desktop.views.classification import ClassificationView
 from crms_desktop.views.dashboard import DashboardView
+from crms_desktop.views.duplicates import DuplicatesView
 from crms_desktop.views.pairing import PairingView
 from crms_desktop.views.session import SessionView
 from crms_desktop.views.verification import VerificationView
@@ -34,7 +35,7 @@ from intake_sync import IntakeItem, PairedChildRecord
 
 
 class CRMSIntakeStationWindow(
-    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, BankView, QMainWindow
+    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, BankView, DuplicatesView, QMainWindow
 ):
     NAV_SECTIONS = [
         "Dashboard",
@@ -44,6 +45,7 @@ class CRMSIntakeStationWindow(
         "Failed Intake",
         "Verify Photos",
         "Bank Check",
+        "Duplicates",
         "Settings",
     ]
 
@@ -252,6 +254,7 @@ class CRMSIntakeStationWindow(
         self.pages["Failed Intake"] = self._build_failed_intake_page()
         self.pages["Verify Photos"] = self._build_verification_page()
         self.pages["Bank Check"] = self._build_bank_page()
+        self.pages["Duplicates"] = self._build_duplicates_page()
         self.pages["Settings"] = self._build_settings_page()
 
         for page in self.pages.values():
