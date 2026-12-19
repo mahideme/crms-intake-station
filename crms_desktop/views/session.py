@@ -127,6 +127,7 @@ class SessionView:
             self.switch_section("Dashboard")
         self.users_table.setRowCount(0)
         self._users = []
+        self.areas_list.clear()
         self.session_label.setText("Signed out")
         self.statusBar().showMessage("Signed out")
 

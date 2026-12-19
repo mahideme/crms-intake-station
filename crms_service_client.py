@@ -283,3 +283,13 @@ class CRMSServiceClient:
 
     def set_user_active(self, user_id: str, is_active: bool) -> dict[str, Any]:
         return self._request("POST", f"/admin/users/{user_id}/active", json={"is_active": is_active}).json()
+
+    def list_areas(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/admin/areas").json()
+
+    def create_area(self, area_code: str, macro_region: str, zone: str = "", woreda: str = "") -> dict[str, Any]:
+        payload = {"area_code": area_code, "macro_region": macro_region, "zone": zone or None, "woreda": woreda or None}
+        return self._request("POST", "/admin/areas", json=payload).json()
+
+    def set_area_active(self, area_code: str, is_active: bool) -> dict[str, Any]:
+        return self._request("POST", f"/admin/areas/{area_code}/active", json={"is_active": is_active}).json()

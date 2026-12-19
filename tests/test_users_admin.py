@@ -34,6 +34,29 @@ def test_new_users_need_a_real_area_unless_admin(fresh_db):
     assert c.post("/admin/users", headers=h, json=admin).status_code == 200
 
 
+def test_admin_adds_and_turns_off_areas(fresh_db):
+    with main.SessionLocal() as db:
+        add_user(db, "u-admin", "admin", None)
+        add_user(db, "u-org", "organizer", None)
+        h, oh = login_headers(db, "u-admin"), login_headers(db, "u-org")
+        db.commit()
+    c = TestClient(main.app)
+    assert c.post("/admin/areas", headers=oh, json={"area_code": "NEW", "macro_region": "R"}).status_code == 403
+    assert c.post("/admin/areas", headers=h, json={"area_code": "a b", "macro_region": "R"}).status_code == 422
+    r = c.post("/admin/areas", headers=h, json={"area_code": "new", "macro_region": "Region 1"})
+    assert r.status_code == 200 and r.json()["area_code"] == "NEW"
+    assert c.post("/admin/areas", headers=h, json={"area_code": "NEW", "macro_region": "R"}).status_code == 409
+    assert c.post("/admin/areas/NEW/active", headers=h, json={"is_active": False}).json()["is_active"] is False
+    body = {"username": "e1", "full_name": "E", "role": "employee", "assigned_cluster": "NEW",
+            "temporary_password": "temp-pass-123"}
+    assert c.post("/admin/users", headers=h, json=body).status_code == 422  # area is off
+    c.post("/admin/areas/NEW/active", headers=h, json={"is_active": True})
+    assert c.post("/admin/users", headers=h, json=body).status_code == 200
+    assert [a["area_code"] for a in c.get("/admin/areas", headers=h).json()] == ["NEW"]
+    with main.SessionLocal() as db:
+        assert db.query(main.AuditLog).filter(main.AuditLog.action.like("AREA_%")).count() == 3
+
+
 def test_first_admin_only_on_a_database_without_admins(fresh_db):
     mod = _script()
     with main.SessionLocal() as db:
@@ -68,10 +91,13 @@ def test_users_screen_only_for_admins(monkeypatch, tmp_path):
     assert win.nav_buttons["Users"].isVisibleTo(win)
     win._on_users([{"user_id": "x", "username": "emp1", "full_name": "E", "role": "employee",
                     "assigned_cluster": "ABY", "is_active": False, "must_change_password": True}])
+    win._on_areas([{"area_code": "ABY", "macro_region": "R", "zone": None, "woreda": None, "is_active": False}])
+    assert "(off)" in win.areas_list.item(0).text()
     win.users_table.selectRow(0)
     assert win.users_active_btn.text() == "Activate" and win.users_reset_btn.isEnabled()
     win._on_logout_ok()
     assert not win.nav_buttons["Users"].isVisibleTo(win) and win.users_table.rowCount() == 0
+    assert win.areas_list.count() == 0
     win.client.close()
     win.deleteLater()
     app.processEvents()

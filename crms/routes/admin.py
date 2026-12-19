@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from crms.config import USER_ROLES
 from crms.db import RegionArea, User
-from crms.schemas import CreateUserRequest, ResetPasswordRequest, SetActiveRequest
+from crms.schemas import CreateAreaRequest, CreateUserRequest, ResetPasswordRequest, SetActiveRequest
 from crms.security import (
     audit,
     check_new_password,
@@ -60,8 +60,9 @@ def create_user(
     area = (payload.assigned_cluster or "").strip().upper() or None
     if payload.role != "admin" and not area:
         raise HTTPException(status_code=422, detail="Organizers and employees need an area code")
-    if area and not db.execute(select(RegionArea).where(RegionArea.area_code == area)).scalar_one_or_none():
-        raise HTTPException(status_code=422, detail=f"Unknown area code {area}")
+    if area and not db.execute(select(RegionArea).where(RegionArea.area_code == area,
+                                               RegionArea.is_active.is_(True))).scalar_one_or_none():
+        raise HTTPException(status_code=422, detail=f"Unknown or inactive area code {area}")
     new_user = User(
         user_id=str(uuid.uuid4()),
         username=payload.username,
@@ -124,3 +125,46 @@ def set_user_active(
           before={"is_active": was_active}, after={"is_active": target.is_active})
     db.commit()
     return _user_view(target)
+
+
+# --- Areas (admin only): so users can be given an area before the area list is imported ---
+
+
+def _area_view(a: RegionArea) -> dict:
+    return {"area_code": a.area_code, "macro_region": a.macro_region, "zone": a.zone, "woreda": a.woreda,
+            "is_active": a.is_active}
+
+
+@router.get("/admin/areas")
+def list_areas(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_role(user, {"admin"})
+    return [_area_view(a) for a in db.execute(select(RegionArea).order_by(RegionArea.area_code)).scalars()]
+
+
+@router.post("/admin/areas")
+def create_area(payload: CreateAreaRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_role(user, {"admin"})
+    code = payload.area_code.upper()
+    if db.execute(select(RegionArea).where(RegionArea.area_code == code)).scalar_one_or_none():
+        raise HTTPException(status_code=409, detail=f"Area {code} already exists")
+    area = RegionArea(area_code=code, macro_region=payload.macro_region.strip(), zone=payload.zone,
+                      woreda=payload.woreda, is_active=True)
+    db.add(area)
+    audit(db, user.user_id, "AREA_CREATED", "region_area", code, after=_area_view(area))
+    db.commit()
+    return _area_view(area)
+
+
+@router.post("/admin/areas/{area_code}/active")
+def set_area_active(area_code: str, payload: SetActiveRequest, user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    require_role(user, {"admin"})
+    area = db.execute(select(RegionArea).where(RegionArea.area_code == area_code.upper())).scalar_one_or_none()
+    if not area:
+        raise HTTPException(status_code=404, detail="Area not found")
+    before = area.is_active
+    area.is_active = payload.is_active
+    audit(db, user.user_id, "AREA_ACTIVATED" if payload.is_active else "AREA_DEACTIVATED", "region_area",
+          area.area_code, before={"is_active": before}, after={"is_active": area.is_active})
+    db.commit()
+    return _area_view(area)

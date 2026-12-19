@@ -110,6 +110,9 @@ def test_every_client_call_matches_the_api(client, tmp_path):
     client.create_user("emp1", "Emp One", "employee", "ABY", "temp-pass-123")
     client.reset_user_password("u2", "temp-pass-456")
     client.set_user_active("u2", False)
+    client.list_areas()
+    client.create_area("ABY", "Amhara", zone="North")
+    client.set_area_active("ABY", False)
     client.logout()
 
     public = {n for n in dir(CRMSServiceClient) if not n.startswith("_") and callable(getattr(CRMSServiceClient, n))}
