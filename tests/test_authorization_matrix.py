@@ -64,6 +64,20 @@ ENDPOINTS = [
 REFUSED = {401, 403, 404}
 
 
+def test_upload_matrix(world):
+    """Upload is multipart, so it is checked apart from the JSON table above."""
+    client, ids, heads = world
+    path = f"/batches/{ids['batch']}/documents"
+
+    def up(h):
+        return client.post(path, headers=h, data={"doc_type": "photo_verification"},
+                           files={"file": ("ABY0001.jpg", b"x", "image/jpeg")}).status_code
+
+    assert up({}) == 401
+    for who in ("aby-employee", "aby-admin", "bed-organizer", "bed-employee"):
+        assert up(heads[who]) in REFUSED, who
+
+
 def _call(client, method, path, body, headers):
     return getattr(client, method)(path, headers=headers, **({"json": body} if body is not None else {}))
 
@@ -99,3 +113,12 @@ def test_overlapping_coverage_still_grants_access(fresh_db):
         h = login_headers(db, "cover")
         db.commit()
     assert TestClient(main.app).get("/children/ABY0001", headers=h).status_code == 200
+
+
+def test_health_reports_low_disk(monkeypatch):
+    import collections
+
+    usage = collections.namedtuple("u", "total used free")
+    monkeypatch.setattr(main.shutil, "disk_usage", lambda _: usage(10, 9, 1))
+    r = TestClient(main.app).get("/health")
+    assert r.status_code == 503 and "disk" in r.json()["detail"]["problems"][0]

@@ -654,9 +654,10 @@ class CRMSIntakeStationWindow(QMainWindow):
         layout.addWidget(excel_group)
         layout.addWidget(self.activity_log, 1)
 
-        self.browse_legacy_btn.clicked.connect(self.on_browse_legacy_excel)
-        self.import_legacy_btn.clicked.connect(self.on_stage_legacy_excel)
-        self.export_report_btn.clicked.connect(self.on_export_yearly_report)
+        # Not built yet; these used to log fake "queued" messages (audit T2-7).
+        for btn in (self.browse_legacy_btn, self.import_legacy_btn, self.export_report_btn):
+            btn.setEnabled(False)
+            btn.setToolTip("Not available yet")
         return page
 
     # ---------------- Stage 1 & 2: Classification Page ----------------
@@ -668,7 +669,8 @@ class CRMSIntakeStationWindow(QMainWindow):
         import_box = QGroupBox("Stage 1 — Import Folder (Originals Are Never Moved or Renamed on Import)")
         imp_layout = QHBoxLayout(import_box)
 
-        self.import_area_edit = QLineEdit("ADG")
+        self.import_area_edit = QLineEdit()
+        self.import_area_edit.setPlaceholderText("Area code, e.g. ABY")
         self.import_area_edit.setMaximumWidth(80)
         self.import_source_combo = QComboBox()
         self.import_source_combo.addItems(["folder", "scanner", "usb_sd"])
@@ -845,7 +847,8 @@ class CRMSIntakeStationWindow(QMainWindow):
         id_layout = QVBoxLayout(id_box)
 
         id_row = QHBoxLayout()
-        self.locked_prefix_edit = QLineEdit("ADG")
+        self.locked_prefix_edit = QLineEdit()
+        self.locked_prefix_edit.setPlaceholderText("Area code, e.g. ABY")
         self.locked_prefix_edit.setReadOnly(True)
         self.locked_prefix_edit.setMaximumWidth(80)
         self.locked_prefix_edit.setStyleSheet("background: #ececec; font-weight: bold;")
@@ -928,7 +931,8 @@ class CRMSIntakeStationWindow(QMainWindow):
 
         self.api_url_edit = QLineEdit(os.getenv("CRMS_API_URL", "http://127.0.0.1:8000"))
         self.storage_root_edit = QLineEdit(r"C:\CRMS_Data")
-        self.default_area_edit = QLineEdit("ADG")
+        self.default_area_edit = QLineEdit()
+        self.default_area_edit.setPlaceholderText("Area code, e.g. ABY")
         self.apply_settings_btn = QPushButton("Apply Connection URL")
 
         form.addRow("FastAPI Base URL:", self.api_url_edit)
@@ -965,7 +969,10 @@ class CRMSIntakeStationWindow(QMainWindow):
         if not folder:
             return
 
-        area = self.import_area_edit.text().strip().upper() or "ADG"
+        area = self.import_area_edit.text().strip().upper()
+        if not area:
+            QMessageBox.warning(self, "Area Required", "Enter the area code for this folder before importing.")
+            return
         year = int(self.active_year_spin.value())
         source_type = self.import_source_combo.currentText()
         cache_dir = str(self._storage_root() / "cache" / "thumbs")
@@ -973,17 +980,16 @@ class CRMSIntakeStationWindow(QMainWindow):
         self.import_folder_btn.setEnabled(False)
         self.statusBar().showMessage(f"Scanning & hashing {folder} in background...")
 
-        def run_import() -> tuple[Optional[str], list[IntakeItem], list[IntakeItem]]:
+        def run_import():
             batch_id: Optional[str] = self.active_batch_id
-            if not batch_id and hasattr(self.client, "create_batch"):
+            batch_error = ""
+            if not batch_id and self.session is not None:
                 try:
-                    resp = self.client.create_batch(area, "document_intake", year, source_type)
-                    if isinstance(resp, dict):
-                        batch_id = resp.get("batch_id") or resp.get("id")
-                except Exception:
-                    batch_id = None
+                    batch_id = self.client.create_batch(area, "document_intake", year, source_type)["batch_id"]
+                except Exception as exc:  # noqa: BLE001 - shown to the user below; import continues locally
+                    batch_error = exc.detail if isinstance(exc, CRMSApiError) else str(exc)
             ready, failed = _scan_and_prepare_folder(folder, cache_dir)
-            return batch_id, ready, failed
+            return batch_id, ready, failed, batch_error
 
         self.runner.run(
             fn=run_import,
@@ -994,10 +1000,12 @@ class CRMSIntakeStationWindow(QMainWindow):
     def _on_import_finished(
         self,
         folder: str,
-        res: tuple[Optional[str], list[IntakeItem], list[IntakeItem]],
+        res: tuple,
     ) -> None:
         self.import_folder_btn.setEnabled(True)
-        batch_id, ready, failed = res
+        batch_id, ready, failed, batch_error = res
+        if batch_error:
+            self.activity_log.append(f"No batch created on the server ({batch_error}); upload will create one.")
         if batch_id:
             self.active_batch_id = str(batch_id)
             self.kpi_batch_label.setText(f"Active Batch: {self.active_batch_id}")
@@ -1126,7 +1134,7 @@ class CRMSIntakeStationWindow(QMainWindow):
 
     def on_ai_read_and_suggest_pairs(self) -> None:
         self._sync_pair_area_prefix_default()
-        prefix = self.locked_prefix_edit.text().strip() or "ADG"
+        prefix = self.locked_prefix_edit.text().strip()
         used_ids = self._assigned_child_photo_ids()
         candidates = [
             it for it in self.intake_items
@@ -1259,7 +1267,7 @@ class CRMSIntakeStationWindow(QMainWindow):
     # ---------------- Stage 3 & 4: Pairing & ID Logic ----------------
 
     def _sync_pair_area_prefix_default(self) -> None:
-        prefix = self.import_area_edit.text().strip().upper() or self.default_area_edit.text().strip().upper() or "ADG"
+        prefix = self.import_area_edit.text().strip().upper() or self.default_area_edit.text().strip().upper()
         self.locked_prefix_edit.setText(prefix)
 
     def _assigned_child_photo_ids(self) -> set[str]:
@@ -1273,7 +1281,7 @@ class CRMSIntakeStationWindow(QMainWindow):
 
     def on_suggest_pairs(self) -> None:
         self._sync_pair_area_prefix_default()
-        prefix = self.locked_prefix_edit.text().strip() or "ADG"
+        prefix = self.locked_prefix_edit.text().strip()
         used_ids = self._assigned_child_photo_ids()
 
         candidates = [
@@ -1338,7 +1346,7 @@ class CRMSIntakeStationWindow(QMainWindow):
 
     def on_new_pair_record(self) -> None:
         self._sync_pair_area_prefix_default()
-        prefix = self.locked_prefix_edit.text().strip() or "ADG"
+        prefix = self.locked_prefix_edit.text().strip()
         rec = PairedChildRecord(
             pair_id=str(uuid.uuid4()),
             area_prefix=prefix,
@@ -1446,6 +1454,8 @@ class CRMSIntakeStationWindow(QMainWindow):
             self._refresh_pair_queue_labels(select_current=False)
 
     def _validate_pair(self, rec: PairedChildRecord) -> tuple[bool, str]:
+        if not rec.area_prefix:
+            return False, "Enter the area code first."
         digits = re.sub(r"\D", "", rec.child_number)
         if not digits:
             return False, "Enter numeric digits only for Child ID."
@@ -1588,7 +1598,7 @@ class CRMSIntakeStationWindow(QMainWindow):
         self._refresh_pair_queue_labels(select_current=True)
         rec = self._current_pair()
         if not rec:
-            self.locked_prefix_edit.setText(self.import_area_edit.text().strip().upper() or "ADG")
+            self.locked_prefix_edit.setText(self.import_area_edit.text().strip().upper())
             self.child_digits_edit.clear()
             self._render_slot_image(self.slot1_preview, self.slot1_file_label, None, "No CODE photo")
             self._render_slot_image(self.slot2_preview, self.slot2_file_label, None, "No PORTRAIT photo")
@@ -1742,38 +1752,6 @@ class CRMSIntakeStationWindow(QMainWindow):
         status = data.get("status", "ok")
         self.kpi_backend_label.setText(f"Backend: {status.upper()}")
         self.statusBar().showMessage(f"Backend health: {status}")
-
-    def on_browse_legacy_excel(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select Legacy Excel Workbook (≤ 2026)",
-            str(Path.home()),
-            "Excel Files (*.xlsx *.xls);;All Files (*.*)",
-        )
-        if path:
-            self.legacy_excel_edit.setText(path)
-
-    def on_stage_legacy_excel(self) -> None:
-        workbook = self.legacy_excel_edit.text().strip()
-        if not workbook:
-            QMessageBox.warning(self, "No File", "Choose a legacy Excel file (up to 2026) first.")
-            return
-        self.activity_log.append(
-            f"Queued legacy Excel backfill check for: {workbook} (records with year <= 2026)."
-        )
-        self.statusBar().showMessage("Legacy Excel workbook selected for migration review")
-
-    def on_export_yearly_report(self) -> None:
-        year = int(self.report_year_spin.value())
-        save_path, _ = QFileDialog.getSaveFileName(
-            self,
-            f"Save {year} CRMS Excel Report",
-            str(Path.home() / f"CRMS_Report_{year}.xlsx"),
-            "Excel Workbook (*.xlsx)",
-        )
-        if save_path:
-            self.activity_log.append(f"Scheduled yearly Excel report export for {year} -> {save_path}.")
-            self.statusBar().showMessage(f"Yearly report target set for {year}")
 
     def on_apply_settings(self) -> None:
         new_url = self.api_url_edit.text().strip()
