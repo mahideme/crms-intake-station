@@ -3,8 +3,8 @@
 Three kinds of workbook, imported in this order:
 
   areas     the area reference list (REGION, ZONE, WOREDA, AREA CODE)
-  children  child profiles, one sheet per area code, Amharic or English headings
   accounts  bank accounts (ID Code, Beneficiary Name, Account Holder Name, Account No, Branch)
+  children  child profiles, one sheet per area code, Amharic or English headings
 
 Nothing is written unless you pass --commit. Without it the script reads the
 workbook, checks every row against the database and prints what it would do.
@@ -13,12 +13,24 @@ rolls the whole file back.
 
   set CRMS_IMPORT_DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/crms_db
   python scripts\\import_excel.py areas    "4 MAHI (2).xlsx"
-  python scripts\\import_excel.py children "Seb. 2026 EMC-KIN-MOK to Update.xlsx" --year 2026
   python scripts\\import_excel.py accounts G4.xlsx --create-missing-children
+  python scripts\\import_excel.py children "Seb. 2026 EMC-KIN-MOK to Update.xlsx" --year 2026
   ... then the same again with --commit
 
-Columns are found by their heading, never by position. Sheets whose name
-contains "old", "replace" or "here" are listed in the report but not imported.
+Columns are found by their heading, never by position.
+
+Children: sheets named "...-old" hold children who were replaced; they are
+imported with status Replaced. Sheets named "...Replace..." or "...here" hold
+the new children: each gets a NEW ID (next free number for its area) and its
+yearly record notes "replaces <old ID>", so histories and payments stay apart.
+Run the accounts import before the children import, so new IDs are above every
+ID in the accounts workbook. In account workbooks those sheets are skipped.
+
+Accounts: a 13-digit number starting with 13 is an Awash number that lost its
+leading 0 in Excel and gets it back. A number in no known format, or a child
+whose sheets disagree, goes on the check list CSV (it holds account numbers:
+keep it on the host PC). Bank data is readable only by the database owner, not
+by the API's crms_app login (see create_app_role.sql).
 In account sheets the "Children code" column is ignored: it does not line up
 with its row in the samples. "ID Code" is used instead.
 """
@@ -26,6 +38,7 @@ with its row in the samples. "ID Code" is used instead.
 from __future__ import annotations
 
 import argparse
+import csv
 import os
 import re
 import sys
@@ -40,6 +53,9 @@ import psycopg
 CHILD_ID_RE = re.compile(r"^([A-Z]{2,4})(\d+)$")
 SKIP_SHEET_WORDS = ("OLD", "REPLACE", "HERE")
 HEADER_SCAN_ROWS = 10
+# Account number formats taken as correct; anything else is stored as needs_check and put on the check list.
+# 14 digits from 013 (Awash), 13 digits from 100 (another bank), 15 digits from 013 (seen often in EMC and MOK).
+VALID_ACCOUNT_RE = re.compile(r"013\d{11}|100\d{10}|013\d{12}")
 
 CHILD_FIELDS = {
     "woreda": ("ወረዳ", "WOREDA"),
@@ -58,6 +74,9 @@ CHILD_FIELDS = {
     "relationship": ("አሳዳጊና የልጅ ዝምድና", "PROXY & CHILD"),
     "phone": ("ስልክ ቁጥር", "PHONE"),
     "income": ("የመተዳደሪያ", "MEANS OF INCOME", "INCOME"),
+    "age": ("የልጅ ዕድሜ", "AGE"),
+    "sex": ("የልጅ ጾታ", "SEX"),
+    "replaced_relationship": ("የበፊትና አዲሱ",),
 }
 ACCOUNT_FIELDS = {
     "child_id": ("ID CODE",),
@@ -109,9 +128,16 @@ def normalize_child_id(value) -> str:
 
 
 def normalize_account_number(value) -> tuple[str, bool]:
-    """Return (digits as text, True if the cell was a number and may have lost leading zeros)."""
-    was_number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    return cell_text(value).replace(" ", ""), was_number
+    """Return (account number as text, True if a leading 0 was put back).
+
+    Excel drops the leading 0 of an Awash number typed as a number: 13 digits
+    starting with 13 are given it back. 13-digit numbers starting with 100
+    (another bank's format) are left as they are.
+    """
+    text = cell_text(value).replace(" ", "")
+    if re.fullmatch(r"13\d{11}", text):
+        return "0" + text, True
+    return text, False
 
 
 @dataclass
@@ -217,9 +243,20 @@ def import_areas(conn, path: str, report: Report) -> None:
 # ---------------------------------------------------------------- children
 
 
-def build_remarks(v: dict) -> Optional[str]:
-    parts = []
+def sheet_kind(title: str) -> str:
+    """'old' = data of a child who was replaced, 'replace' = the new child, 'main' = everything else."""
+    upper = title.upper()
+    if "OLD" in upper:
+        return "old"
+    if "REPLACE" in upper or "HERE" in upper:
+        return "replace"
+    return "main"
+
+
+def build_remarks(v: dict, first: tuple[str, ...] = ()) -> Optional[str]:
+    parts = list(first)
     for label, key in (
+        ("sex", "sex"),
         ("father alive/dead", "father_alive"),
         ("mother alive/dead", "mother_alive"),
         ("brothers", "brothers"),
@@ -233,92 +270,171 @@ def build_remarks(v: dict) -> Optional[str]:
     return "; ".join(parts) or None
 
 
+def to_int(value) -> Optional[int]:
+    try:
+        return int(float(cell_text(value)))
+    except ValueError:
+        return None
+
+
+def write_annual_record(conn, child_id: str, year: int, v: dict, report: Report, remarks: Optional[str]) -> None:
+    """Update this child's record for the year in place (photo_verifications may point at it), else add one."""
+    record = (
+        to_int(v.get("age")),
+        cell_text(v.get("health"))[:100] or None, cell_text(v.get("grade"))[:100] or None,
+        cell_text(v.get("father"))[:150] or None, cell_text(v.get("mother"))[:150] or None,
+        cell_text(v.get("guardian"))[:150] or None, cell_text(v.get("income"))[:150] or None,
+        remarks,
+    )
+    updated = conn.execute(
+        "UPDATE annual_records SET child_age = COALESCE(%s, child_age), health_status = %s, education_level = %s, "
+        "father_name = %s, mother_name = %s, guardian_name = %s, means_of_income = %s, remarks = %s, "
+        "data_status = 'imported', updated_at = now() WHERE child_id = %s AND reporting_year = %s",
+        (*record, child_id, year),
+    ).rowcount
+    if not updated:
+        conn.execute(
+            "INSERT INTO annual_records (annual_id, child_id, reporting_year, child_age, health_status, "
+            "education_level, father_name, mother_name, guardian_name, means_of_income, remarks, data_status, "
+            "updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'imported', now())",
+            (str(uuid.uuid4()), child_id, year, *record),
+        )
+    report.counts[f"{year} records updated" if updated else f"{year} records added"] += 1
+
+
+def full_name_of(v: dict) -> str:
+    return f"{cell_text(v.get('name'))} {cell_text(v.get('father'))}".strip()[:150]
+
+
+def import_child_row(conn, sheet, row, v, year, areas, seen, report, replaced: bool) -> None:
+    child_id = normalize_child_id(v.get("child_id"))
+    prefix, area_id = area_for(child_id, areas)
+    if not prefix:
+        report.problem(sheet, row, f"ID '{child_id}' is not letters followed by digits")
+        return
+    if area_id is None:
+        report.problem(sheet, row, f"area code {prefix} is not in region_areas (import the areas first)")
+        return
+    if child_id in seen:
+        report.problem(sheet, row, f"{child_id} already appeared on sheet '{seen[child_id]}'; second row skipped")
+        return
+    seen[child_id] = sheet
+    if not cell_text(v.get("name")):
+        report.problem(sheet, row, f"{child_id} has no child name")
+        return
+    # A child on an "-old" sheet has been replaced; once Replaced, a child stays Replaced.
+    added = conn.execute(
+        "INSERT INTO children (child_id, area_id, woreda, kebele, full_name, status) "
+        "VALUES (%s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (child_id) DO UPDATE SET area_id = EXCLUDED.area_id, woreda = EXCLUDED.woreda, "
+        "kebele = EXCLUDED.kebele, full_name = EXCLUDED.full_name, "
+        "status = CASE WHEN EXCLUDED.status = 'Replaced' THEN 'Replaced' ELSE children.status END "
+        "RETURNING (xmax = 0)",
+        (child_id, area_id, cell_text(v.get("woreda"))[:100] or None, cell_text(v.get("kebele"))[:100] or None,
+         full_name_of(v), "Replaced" if replaced else "Active"),
+    ).fetchone()[0]
+    what = "replaced children" if replaced else "children"
+    report.counts[f"{what} added" if added else f"{what} updated"] += 1
+    write_annual_record(conn, child_id, year, v, report, build_remarks(v))
+
+
+def next_child_id(conn, prefix: str) -> str:
+    (highest,) = conn.execute(
+        "SELECT max(substring(child_id from %s)::int) FROM children WHERE child_id ~ %s",
+        (f"^{prefix}([0-9]+)$", f"^{prefix}[0-9]+$"),
+    ).fetchone()
+    return f"{prefix}{(highest or 0) + 1}"
+
+
+def import_replacement_row(conn, sheet, row, v, year, areas, report) -> None:
+    """The new child gets a new ID; the old child keeps its ID, history and payments, marked Replaced."""
+    old_id = normalize_child_id(v.get("child_id"))
+    prefix, area_id = area_for(old_id, areas)
+    if not prefix or area_id is None:
+        report.problem(sheet, row, f"replaced child ID '{old_id}' is not valid or its area is not in region_areas")
+        return
+    if not cell_text(v.get("name")):
+        report.problem(sheet, row, f"replacement form for {old_id} is not filled in yet (no child name)")
+        return
+    if not conn.execute("SELECT 1 FROM children WHERE child_id = %s", (old_id,)).fetchone():
+        report.problem(sheet, row, f"replaced child {old_id} is not in children (its '-old' row is missing)")
+        return
+    marker = f"replaces {old_id}"
+    done = conn.execute(
+        "SELECT child_id FROM annual_records WHERE remarks = %s OR remarks LIKE %s LIMIT 1",
+        (marker, f"{marker};%"),
+    ).fetchone()
+    if done:
+        report.counts["replacements already imported"] += 1
+        return
+    new_id = next_child_id(conn, prefix)
+    conn.execute(
+        "INSERT INTO children (child_id, area_id, woreda, kebele, full_name, status) "
+        "VALUES (%s, %s, %s, %s, %s, 'Active')",
+        (new_id, area_id, cell_text(v.get("woreda"))[:100] or None, cell_text(v.get("kebele"))[:100] or None,
+         full_name_of(v)),
+    )
+    conn.execute("UPDATE children SET status = 'Replaced' WHERE child_id = %s", (old_id,))
+    first = [marker]
+    relation = cell_text(v.get("replaced_relationship"))
+    if relation:
+        first.append(f"relationship to replaced child: {relation}")
+    write_annual_record(conn, new_id, year, v, report, build_remarks(v, tuple(first)))
+    report.counts["replacement children added with new IDs"] += 1
+    report.notes.append(f"{old_id} replaced by new ID {new_id}")
+
+
 def import_children(conn, path: str, year: int, report: Report) -> None:
     areas = area_ids(conn)
+    by_kind: dict[str, list] = {"main": [], "old": [], "replace": []}
+    for sheet, row, v in iter_sheets(path, CHILD_FIELDS, report, skip_named=False):
+        by_kind[sheet_kind(sheet)].append((sheet, row, v))
     seen: dict[str, str] = {}
-    for sheet, row, v in iter_sheets(path, CHILD_FIELDS, report):
-        child_id = normalize_child_id(v.get("child_id"))
-        prefix, area_id = area_for(child_id, areas)
-        if not prefix:
-            report.problem(sheet, row, f"ID '{child_id}' is not letters followed by digits")
-            continue
-        if area_id is None:
-            report.problem(sheet, row, f"area code {prefix} is not in region_areas (import the areas first)")
-            continue
-        if child_id in seen:
-            report.problem(sheet, row, f"{child_id} already appeared on sheet '{seen[child_id]}'; second row skipped")
-            continue
-        seen[child_id] = sheet
-        name, father = cell_text(v.get("name")), cell_text(v.get("father"))
-        if not name:
-            report.problem(sheet, row, f"{child_id} has no child name")
-            continue
-        full_name = f"{name} {father}".strip()[:150]
-        result = conn.execute(
-            "INSERT INTO children (child_id, area_id, woreda, kebele, full_name, status) "
-            "VALUES (%s, %s, %s, %s, %s, 'Active') "
-            "ON CONFLICT (child_id) DO UPDATE SET area_id = EXCLUDED.area_id, woreda = EXCLUDED.woreda, "
-            "kebele = EXCLUDED.kebele, full_name = EXCLUDED.full_name "
-            "RETURNING (xmax = 0)",
-            (child_id, area_id, cell_text(v.get("woreda"))[:100] or None,
-             cell_text(v.get("kebele"))[:100] or None, full_name),
-        ).fetchone()
-        report.counts["children added" if result[0] else "children updated"] += 1
-        # Update in place (photo_verifications rows may point at the record), insert if there is none yet.
-        record = (
-            cell_text(v.get("health"))[:100] or None, cell_text(v.get("grade"))[:100] or None,
-            father[:150] or None, cell_text(v.get("mother"))[:150] or None,
-            cell_text(v.get("guardian"))[:150] or None, cell_text(v.get("income"))[:150] or None,
-            build_remarks(v),
-        )
-        replaced = conn.execute(
-            "UPDATE annual_records SET health_status = %s, education_level = %s, father_name = %s, "
-            "mother_name = %s, guardian_name = %s, means_of_income = %s, remarks = %s, "
-            "data_status = 'imported', updated_at = now() WHERE child_id = %s AND reporting_year = %s",
-            (*record, child_id, year),
-        ).rowcount
-        if not replaced:
-            conn.execute(
-                "INSERT INTO annual_records (annual_id, child_id, reporting_year, health_status, education_level, "
-                "father_name, mother_name, guardian_name, means_of_income, remarks, data_status, updated_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'imported', now())",
-                (str(uuid.uuid4()), child_id, year, *record),
-            )
-        report.counts[f"{year} records updated" if replaced else f"{year} records added"] += 1
+    for kind in ("main", "old"):
+        for sheet, row, v in by_kind[kind]:
+            import_child_row(conn, sheet, row, v, year, areas, seen, report, replaced=(kind == "old"))
+    for sheet, row, v in by_kind["replace"]:
+        import_replacement_row(conn, sheet, row, v, year, areas, report)
 
 
 # ---------------------------------------------------------------- accounts
 
 
-def import_accounts(conn, path: str, report: Report, create_missing_children: bool) -> None:
+def write_check_list(path: str, items: list[tuple]) -> None:
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["child_id", "sheet", "row", "account_no", "reason"])
+        w.writerows(sorted(items))
+
+
+def import_accounts(conn, path: str, report: Report, create_missing_children: bool,
+                    check_list: Optional[str] = None) -> None:
     areas = area_ids(conn)
     rows: dict[str, tuple[str, int, dict]] = {}
     conflicts: set[str] = set()
+    to_check: list[tuple] = []
     for sheet, row, v in iter_sheets(path, ACCOUNT_FIELDS, report):
         child_id = normalize_child_id(v.get("child_id"))
         if not CHILD_ID_RE.match(child_id):
             report.problem(sheet, row, f"ID '{child_id}' is not letters followed by digits")
             continue
-        number, was_number = normalize_account_number(v.get("number"))
+        number, padded = normalize_account_number(v.get("number"))
         entry = {
             "beneficiary": cell_text(v.get("beneficiary")),
             "holder": cell_text(v.get("holder")),
             "number": number,
             "branch": cell_text(v.get("branch")),
-            "was_number": was_number,
+            "padded": padded,
         }
         if child_id in rows:
-            first_sheet, _, first = rows[child_id]
-            same = all(first[k].upper() == entry[k].upper() for k in ("holder", "branch")) and (
-                first["number"].lstrip("0") == entry["number"].lstrip("0")
-            )
-            if same and first["was_number"] and not entry["was_number"]:
-                rows[child_id] = (sheet, row, entry)  # keep the text cell: it still has its leading zeros
-            if not same:
-                conflicts.add(child_id)
-                report.problem(sheet, row, f"{child_id} differs from its row on sheet '{first_sheet}'")
-            else:
+            first_sheet, first_row, first = rows[child_id]
+            if all(first[k].upper() == entry[k].upper() for k in ("holder", "number", "branch")):
                 report.counts["duplicate rows that agree"] += 1
+                continue
+            if child_id not in conflicts:
+                conflicts.add(child_id)
+                to_check.append((child_id, first_sheet, first_row, first["number"], "differs from another sheet"))
+            to_check.append((child_id, sheet, row, number, "differs from another sheet"))
             continue
         rows[child_id] = (sheet, row, entry)
 
@@ -326,16 +442,8 @@ def import_accounts(conn, path: str, report: Report, create_missing_children: bo
     existing = {cid for (cid,) in conn.execute("SELECT child_id FROM children")}
     for child_id, (sheet, row, e) in sorted(rows.items()):
         if child_id in conflicts:
-            report.counts["children skipped: rows disagree"] += 1
+            report.counts["children not stored: sheets disagree (on check list)"] += 1
             continue
-        if not e["number"]:
-            report.problem(sheet, row, f"{child_id} has no account number")
-            continue
-        if not re.fullmatch(r"\d{6,20}", e["number"]):
-            report.problem(sheet, row, f"{child_id} account number is not 6-20 digits")
-            continue
-        if e["was_number"]:
-            report.counts["account numbers stored as Excel numbers (check leading zeros)"] += 1
         if child_id not in existing:
             prefix, area_id = area_for(child_id, areas)
             if not create_missing_children:
@@ -353,33 +461,45 @@ def import_accounts(conn, path: str, report: Report, create_missing_children: bo
             )
             existing.add(child_id)
             report.counts["children added from accounts"] += 1
-        holders_by_number[e["number"]].add(child_id)
-        result = conn.execute(
+        status = "imported"
+        if e["padded"]:
+            report.counts["13-digit Awash numbers given back their leading 0"] += 1
+        if not VALID_ACCOUNT_RE.fullmatch(e["number"]):
+            status = "needs_check"
+            to_check.append((child_id, sheet, row, e["number"], "account number format not recognised"))
+            report.counts["accounts stored as needs_check (on check list)"] += 1
+        if e["number"]:
+            holders_by_number[e["number"]].add(child_id)
+        added = conn.execute(
             "INSERT INTO bank_accounts (account_id, child_id, beneficiary_name, current_holder, current_number, "
-            "current_branch, status, updated_at) VALUES (%s, %s, %s, %s, %s, %s, 'imported', now()) "
+            "current_branch, status, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, now()) "
             "ON CONFLICT (child_id) DO UPDATE SET beneficiary_name = EXCLUDED.beneficiary_name, "
             "current_holder = EXCLUDED.current_holder, current_number = EXCLUDED.current_number, "
-            "current_branch = EXCLUDED.current_branch, status = 'imported', updated_at = now() "
+            "current_branch = EXCLUDED.current_branch, status = EXCLUDED.status, updated_at = now() "
             "RETURNING (xmax = 0)",
-            (str(uuid.uuid4()), child_id, (e["beneficiary"] or e["holder"])[:150], e["holder"][:150] or None,
-             e["number"][:50], e["branch"][:100] or None),
-        ).fetchone()
-        report.counts["accounts added" if result[0] else "accounts updated"] += 1
+            (str(uuid.uuid4()), child_id, (e["beneficiary"] or e["holder"] or child_id)[:150],
+             e["holder"][:150] or None, e["number"][:50] or None, e["branch"][:100] or None, status),
+        ).fetchone()[0]
+        report.counts["accounts added" if added else "accounts updated"] += 1
     shared = [n for n, ids in holders_by_number.items() if len(ids) > 1]
     if shared:
         report.counts["account numbers shared by 2+ children (siblings/guardian)"] = len(shared)
+    if to_check and check_list:
+        write_check_list(check_list, to_check)
+        report.notes.append(f"{len(to_check)} rows to check written to {check_list} (holds account numbers)")
+
 
 
 # ---------------------------------------------------------------- main
 
 
 def run(kind: str, path: str, database_url: str, commit: bool, year: Optional[int] = None,
-        create_missing_children: bool = False) -> Report:
+        create_missing_children: bool = False, check_list: Optional[str] = None) -> Report:
     report = Report()
     steps: dict[str, Callable] = {
         "areas": lambda c: import_areas(c, path, report),
         "children": lambda c: import_children(c, path, year, report),
-        "accounts": lambda c: import_accounts(c, path, report, create_missing_children),
+        "accounts": lambda c: import_accounts(c, path, report, create_missing_children, check_list),
     }
     url = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
     with psycopg.connect(url) as conn:
@@ -398,6 +518,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--year", type=int, help="reporting year (Gregorian) for a children workbook")
     p.add_argument("--create-missing-children", action="store_true",
                    help="accounts only: add a child (name = beneficiary) when the ID is not in children yet")
+    p.add_argument("--check-list", help="accounts only: CSV of rows someone must check "
+                   "(default: <workbook>-to-check.csv next to the workbook)")
     p.add_argument("--commit", action="store_true", help="write to the database (default: dry run)")
     p.add_argument("--database-url", default=os.environ.get("CRMS_IMPORT_DATABASE_URL"))
     args = p.parse_args(argv)
@@ -405,7 +527,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         p.error("set CRMS_IMPORT_DATABASE_URL or pass --database-url")
     if args.kind == "children" and not (args.year and 2000 <= args.year <= 2100):
         p.error("children needs --year, the Gregorian reporting year, e.g. --year 2026")
-    report = run(args.kind, args.workbook, args.database_url, args.commit, args.year, args.create_missing_children)
+    check_list = args.check_list or os.path.splitext(args.workbook)[0] + "-to-check.csv"
+    report = run(args.kind, args.workbook, args.database_url, args.commit, args.year,
+                 args.create_missing_children, check_list)
     report.print(committed=args.commit)
     return 0
 
