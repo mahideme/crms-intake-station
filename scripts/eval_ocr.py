@@ -11,8 +11,11 @@ the threshold that keeps precision near 100% and set MIN_DIGIT_CONFIDENCE.
 import csv
 import re
 import sys
+from pathlib import Path
 
-import ai_assistant
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run from anywhere: ai_assistant is in the repo root
+
+import ai_assistant  # noqa: E402
 
 
 def main(csv_path: str) -> None:
