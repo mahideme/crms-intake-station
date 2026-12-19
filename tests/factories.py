@@ -3,7 +3,7 @@
 import hashlib
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import main
 
@@ -35,7 +35,7 @@ def login_headers(db, user_id):
         main.SessionRecord(
             session_token=main.hash_session_token(token),
             user_id=user_id,
-            expires_at=datetime.utcnow() + timedelta(hours=1),
+            expires_at=main.utcnow() + timedelta(hours=1),
         )
     )
     return {"Authorization": f"Bearer {token}"}

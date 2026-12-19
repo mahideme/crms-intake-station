@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from dotenv import load_dotenv
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QIntValidator, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QIcon, QImage, QIntValidator, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -296,7 +296,7 @@ def _scan_and_prepare_folder(
         meta: dict[str, Any] = {}
 
         if p.suffix.lower() in IMAGE_EXTS:
-            img = QPixmap(str(p))
+            img = QImage(str(p))  # QPixmap is GUI-thread only; this runs in a worker (audit T2-1)
             if img.isNull():
                 failed_items.append(
                     IntakeItem(

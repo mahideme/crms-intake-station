@@ -2,7 +2,7 @@
 
 import secrets
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,7 +16,7 @@ def _token(db, user_id):
         main.SessionRecord(
             session_token=main.hash_session_token(token),
             user_id=user_id,
-            expires_at=datetime.utcnow() + timedelta(hours=1),
+            expires_at=main.utcnow() + timedelta(hours=1),
         )
     )
     return token
