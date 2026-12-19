@@ -91,7 +91,7 @@ class SetActiveRequest(BaseModel):
 
 
 class CreateAreaRequest(BaseModel):
-    area_code: str = Field(min_length=2, max_length=10, pattern=r"^[A-Za-z0-9]+$")
+    area_code: str = Field(pattern=r"^[A-Za-z]{2,4}$")  # same rule as child IDs and the Excel import
     macro_region: str = Field(min_length=1, max_length=50)
     zone: Optional[str] = Field(default=None, max_length=100)
     woreda: Optional[str] = Field(default=None, max_length=100)
