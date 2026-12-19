@@ -9,15 +9,20 @@ Run these as the database owner (usually `postgres`):
 
 ```
 createdb -U postgres crms_db
-psql -U postgres -d crms_db -v ON_ERROR_STOP=1 -f migrate_crms.sql
+set CRMS_MIGRATE_DATABASE_URL=postgresql+psycopg://postgres:PASSWORD@127.0.0.1:5432/crms_db
+alembic upgrade head
 psql -U postgres -d crms_db -v ON_ERROR_STOP=1 -f create_app_role.sql
 psql -U postgres -d crms_db -c "\password crms_app"
 ```
 
-- `migrate_crms.sql` creates or updates the tables. It is safe to re-run.
+- `alembic upgrade head` creates or updates the tables (Alembic migrations in
+  `migrations/versions/`; the first one, the baseline, runs `migrate_crms.sql`).
+  It is safe to re-run, also on a database built before Alembic was added.
+- A schema change is a new revision: `alembic revision -m "what changes"`, then
+  write its `upgrade()`. Don't edit `migrate_crms.sql`.
 - `create_app_role.sql` creates `crms_app`, the role the API uses. It can read
   and write rows but can't change the schema, TRUNCATE anything, or edit or
-  delete audit records. Re-run it after `migrate_crms.sql` adds a table.
+  delete audit records. Re-run it after a migration adds a table.
 
 Copy `.env.example` to `.env` and put the `crms_app` password in `DATABASE_URL`.
 Never commit `.env`.
@@ -63,7 +68,8 @@ and `/health` answers again within about 10 seconds.
 2. Stop the API: `scripts\stop_api.cmd` (it must say "CRMS API stopped").
    Windows locks files in use, so nothing is updated while it runs.
 3. `git switch main`, `git pull`, then `.venv\Scripts\pip install -r requirements.txt`.
-4. Re-run `migrate_crms.sql`, then `create_app_role.sql` (both safe to re-run).
+4. `alembic upgrade head` (as the database owner, see Set up the database),
+   then re-run `create_app_role.sql`. Both are safe to re-run.
 5. Start it: `schtasks /Run /TN "CRMS API"`, then check `/health`.
 
 ### Roll back

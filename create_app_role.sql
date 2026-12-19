@@ -1,7 +1,7 @@
 -- Least-privilege database role for the CRMS API (audit T0-7, SEC-06).
 --
--- Run this as the database owner (e.g. postgres), AFTER migrate_crms.sql,
--- and again whenever migrate_crms.sql adds a table:
+-- Run this as the database owner (e.g. postgres), AFTER `alembic upgrade head`,
+-- and again whenever a migration adds a table:
 --
 --   psql -v ON_ERROR_STOP=1 -U postgres -d crms_db -f create_app_role.sql
 --
@@ -14,7 +14,7 @@
 -- What crms_app can do: read and write rows in the CRMS tables, and only
 -- read and add rows in audit_logs. What it cannot do: TRUNCATE, DROP, ALTER
 -- or CREATE anything, or change or delete audit records. Schema changes keep
--- being made by the owner with migrate_crms.sql.
+-- being made by the owner with Alembic migrations.
 
 DO $$
 BEGIN

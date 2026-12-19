@@ -6,7 +6,7 @@ at an EMPTY database you don't mind wiping, for example:
     CRMS_TEST_DATABASE_URL=postgresql+psycopg://postgres:pw@127.0.0.1:5432/crms_test
 
 Every test drops and rebuilds the public schema of that database with
-migrate_crms.sql. Never point it at the real crms_db.
+`alembic upgrade head`. Never point it at the real crms_db.
 """
 
 import os
@@ -22,6 +22,7 @@ if not TEST_DB_URL:
 # main.py reads these at import time, so set them before importing it.
 os.environ["CRMS_DATABASE_URL"] = TEST_DB_URL
 os.environ["DATABASE_URL"] = TEST_DB_URL
+os.environ["CRMS_MIGRATE_DATABASE_URL"] = TEST_DB_URL
 os.environ["CRMS_STORAGE_ROOT"] = tempfile.mkdtemp(prefix="crms_test_storage_")
 
 import psycopg  # noqa: E402
@@ -37,8 +38,10 @@ def libpq_url(url: str) -> str:
 
 
 def apply_schema() -> None:
-    with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:
-        conn.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
+    from alembic import command
+    from alembic.config import Config
+
+    command.upgrade(Config(str(REPO_ROOT / "alembic.ini")), "head")
 
 
 def reset_database() -> None:
