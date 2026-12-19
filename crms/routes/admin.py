@@ -9,7 +9,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from crms.config import USER_ROLES
-from crms.db import User
+from crms.db import RegionArea, User
 from crms.schemas import CreateUserRequest, ResetPasswordRequest, SetActiveRequest
 from crms.security import (
     audit,
@@ -57,12 +57,17 @@ def create_user(
     if db.execute(select(User).where(User.username == payload.username)).scalar_one_or_none():
         raise HTTPException(status_code=409, detail="User name already taken")
     check_new_password(payload.temporary_password, payload.username)
+    area = (payload.assigned_cluster or "").strip().upper() or None
+    if payload.role != "admin" and not area:
+        raise HTTPException(status_code=422, detail="Organizers and employees need an area code")
+    if area and not db.execute(select(RegionArea).where(RegionArea.area_code == area)).scalar_one_or_none():
+        raise HTTPException(status_code=422, detail=f"Unknown area code {area}")
     new_user = User(
         user_id=str(uuid.uuid4()),
         username=payload.username,
         full_name=payload.full_name,
         role=payload.role,
-        assigned_cluster=payload.assigned_cluster,
+        assigned_cluster=area,
         is_active=True,
         password_hash=hash_password(payload.temporary_password),
         must_change_password=True,

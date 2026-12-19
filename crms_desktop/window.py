@@ -29,13 +29,15 @@ from crms_desktop.views.dashboard import DashboardView
 from crms_desktop.views.duplicates import DuplicatesView
 from crms_desktop.views.pairing import PairingView
 from crms_desktop.views.session import SessionView
+from crms_desktop.views.users import UsersView
 from crms_desktop.views.verification import VerificationView
 from crms_service_client import CRMSApiError, CRMSServiceClient, SessionInfo
 from intake_sync import IntakeItem, PairedChildRecord
 
 
 class CRMSIntakeStationWindow(
-    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, BankView, DuplicatesView, QMainWindow
+    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, BankView, DuplicatesView, UsersView,
+    QMainWindow
 ):
     NAV_SECTIONS = [
         "Dashboard",
@@ -46,6 +48,7 @@ class CRMSIntakeStationWindow(
         "Verify Photos",
         "Bank Check",
         "Duplicates",
+        "Users",
         "Settings",
     ]
 
@@ -240,6 +243,7 @@ class CRMSIntakeStationWindow(
             layout.addWidget(btn)
 
         layout.addStretch(1)
+        self.nav_buttons["Users"].setVisible(False)  # shown after an admin signs in
         return rail
 
     def _init_pages(self) -> None:
@@ -255,6 +259,7 @@ class CRMSIntakeStationWindow(
         self.pages["Verify Photos"] = self._build_verification_page()
         self.pages["Bank Check"] = self._build_bank_page()
         self.pages["Duplicates"] = self._build_duplicates_page()
+        self.pages["Users"] = self._build_users_page()
         self.pages["Settings"] = self._build_settings_page()
 
         for page in self.pages.values():
@@ -287,6 +292,8 @@ class CRMSIntakeStationWindow(
                 self.on_suggest_pairs()
             else:
                 self._refresh_pair_ui()
+        if section_name == "Users":
+            self.on_load_users()
         self._refresh_counters()
         self.statusBar().showMessage(f"Section: {section_name}")
 

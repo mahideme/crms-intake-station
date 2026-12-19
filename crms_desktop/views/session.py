@@ -68,6 +68,7 @@ class SessionView:
         self.login_btn.setEnabled(True)
         self.logout_btn.setEnabled(True)
         self._set_workspace_enabled(True)
+        self.nav_buttons["Users"].setVisible(info.role == "admin")
         cluster = info.assigned_cluster or "none"
         self.session_label.setText(f"{info.full_name} ({info.role}) | Cluster: {cluster}")
         self.activity_log.append(f"Signed in as {info.username} (role={info.role}, cluster={cluster}).")
@@ -121,6 +122,11 @@ class SessionView:
         self.login_btn.setEnabled(True)
         self.logout_btn.setEnabled(False)
         self._set_workspace_enabled(False)
+        self.nav_buttons["Users"].setVisible(False)
+        if self.pages["Users"].isVisible():
+            self.switch_section("Dashboard")
+        self.users_table.setRowCount(0)
+        self._users = []
         self.session_label.setText("Signed out")
         self.statusBar().showMessage("Signed out")
 
