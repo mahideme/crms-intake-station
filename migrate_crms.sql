@@ -1,11 +1,14 @@
--- CRMS database setup.
+-- CRMS database schema: the Alembic baseline (revision 0001).
 --
--- Safe to run on an empty database (fresh install) and to re-run on an
--- existing one: every statement is CREATE ... IF NOT EXISTS or
--- ADD COLUMN IF NOT EXISTS. The tables and columns here must match the
--- SQLAlchemy models in main.py; tests/test_schema.py checks that.
+-- Don't run this file by hand and don't add to it: schema changes are new
+-- Alembic revisions in migrations/versions/. Set up or upgrade a database with
 --
--- Run with:  psql -v ON_ERROR_STOP=1 -d crms_db -f migrate_crms.sql
+--   set CRMS_MIGRATE_DATABASE_URL=postgresql+psycopg://postgres:PASSWORD@127.0.0.1:5432/crms_db
+--   alembic upgrade head
+--
+-- The baseline is safe on an empty database and on the live crms_db made
+-- before Alembic: every statement is IF NOT EXISTS, OR REPLACE or SET DEFAULT.
+-- tests/test_schema.py checks that the result matches the models in main.py.
 
 -- 0. Base tables the rest of the script builds on
 CREATE TABLE IF NOT EXISTS public.region_areas (
@@ -216,3 +219,34 @@ CREATE TABLE IF NOT EXISTS public.bank_accounts (
     status VARCHAR(30),
     updated_at TIMESTAMP WITHOUT TIME ZONE
 );
+
+-- 9. Bring both kinds of database to the same schema (audit T0-4):
+-- objects that so far existed only in the live crms_db, and defaults that
+-- only a fresh install had.
+ALTER TABLE public.children ADD COLUMN IF NOT EXISTS sex VARCHAR(10);
+ALTER TABLE public.children ADD COLUMN IF NOT EXISTS birth_date DATE;
+ALTER TABLE public.children ADD COLUMN IF NOT EXISTS registration_date DATE;
+
+CREATE TABLE IF NOT EXISTS public.photo_verifications (
+    verification_id VARCHAR(36) PRIMARY KEY,
+    annual_id VARCHAR(36) NOT NULL REFERENCES public.annual_records(annual_id),
+    current_photo_id VARCHAR(36) REFERENCES public.document_photos(doc_id),
+    reference_photo_id VARCHAR(36) REFERENCES public.document_photos(doc_id),
+    status VARCHAR(30),
+    failure_reason VARCHAR(100),
+    remarks TEXT,
+    verified_by VARCHAR(36) REFERENCES public.users(user_id),
+    verified_at TIMESTAMP WITHOUT TIME ZONE
+);
+
+CREATE INDEX IF NOT EXISTS ix_unmatched_photos_area_code ON public.unmatched_photos(area_code);
+-- region_areas.area_code is UNIQUE, so the live database's extra index on it is redundant.
+DROP INDEX IF EXISTS public.ix_region_areas_area_code;
+
+ALTER TABLE public.document_photos ALTER COLUMN revision_number SET DEFAULT 1;
+ALTER TABLE public.document_photos ALTER COLUMN is_active_revision SET DEFAULT TRUE;
+ALTER TABLE public.document_photos ALTER COLUMN uploaded_at SET DEFAULT NOW();
+ALTER TABLE public.region_areas ALTER COLUMN is_active SET DEFAULT TRUE;
+ALTER TABLE public.unmatched_photos ALTER COLUMN uploaded_at SET DEFAULT NOW();
+ALTER TABLE public.unmatched_photos ALTER COLUMN is_resolved SET DEFAULT FALSE;
+ALTER TABLE public.users ALTER COLUMN is_active SET DEFAULT TRUE;

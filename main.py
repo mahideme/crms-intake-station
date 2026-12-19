@@ -136,6 +136,9 @@ class Child(Base):
     kebele = Column(String(100))
     full_name = Column(String(150), nullable=False)
     status = Column(String(20))
+    sex = Column(String(10))
+    birth_date = Column(Date)
+    registration_date = Column(Date)
 
 
 class Batch(Base):
@@ -227,6 +230,55 @@ class Notification(Base):
     message = Column(Text, nullable=False)
     is_read = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class AnnualRecord(Base):
+    __tablename__ = "annual_records"
+    annual_id = Column(String(36), primary_key=True)
+    child_id = Column(String(30), ForeignKey("children.child_id"), nullable=False)
+    reporting_year = Column(Integer, nullable=False)
+    child_age = Column(Integer)
+    health_status = Column(String(100))
+    education_level = Column(String(100))
+    school_name = Column(String(150))
+    father_name = Column(String(150))
+    mother_name = Column(String(150))
+    guardian_name = Column(String(150))
+    means_of_income = Column(String(150))
+    collector_name = Column(String(100))
+    remarks = Column(Text)
+    data_status = Column(String(20))
+    updated_at = Column(DateTime)
+
+
+class BankAccount(Base):
+    """Not readable by the API's crms_app login (create_app_role.sql); for the bank-check feature."""
+
+    __tablename__ = "bank_accounts"
+    account_id = Column(String(36), primary_key=True)
+    child_id = Column(String(30), ForeignKey("children.child_id"), unique=True, nullable=False)
+    beneficiary_name = Column(String(150), nullable=False)
+    current_holder = Column(String(150))
+    current_number = Column(String(50))
+    current_branch = Column(String(100))
+    proposed_holder = Column(String(150))
+    proposed_number = Column(String(50))
+    proposed_branch = Column(String(100))
+    status = Column(String(30))
+    updated_at = Column(DateTime)
+
+
+class PhotoVerification(Base):
+    __tablename__ = "photo_verifications"
+    verification_id = Column(String(36), primary_key=True)
+    annual_id = Column(String(36), ForeignKey("annual_records.annual_id"), nullable=False)
+    current_photo_id = Column(String(36), ForeignKey("document_photos.doc_id"))
+    reference_photo_id = Column(String(36), ForeignKey("document_photos.doc_id"))
+    status = Column(String(30))
+    failure_reason = Column(String(100))
+    remarks = Column(Text)
+    verified_by = Column(String(36), ForeignKey("users.user_id"))
+    verified_at = Column(DateTime)
 
 
 class DocType(str, enum.Enum):
