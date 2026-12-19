@@ -412,7 +412,11 @@ class CRMSIntakeStationWindow(QMainWindow):
             draft = intake_sync.load_draft(self._draft_path(), IntakeItem, PairedChildRecord)
         except (OSError, ValueError, TypeError) as exc:
             bad = self._draft_path().with_name(f"intake_draft.unreadable-{datetime.now():%Y%m%d_%H%M%S}.json")
-            self._draft_path().replace(bad)
+            try:
+                self._draft_path().replace(bad)
+            except OSError:  # locked by another program: leave it and don't autosave over it
+                QMessageBox.warning(self, "Intake Draft", f"The intake draft can't be read or moved:\n{exc}")
+                return
             QMessageBox.warning(self, "Intake Draft", f"Unreadable intake draft kept as\n{bad}\n\n{exc}")
             draft = None
         self._draft_restored = True

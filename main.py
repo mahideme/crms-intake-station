@@ -342,7 +342,7 @@ def has_region_access(db: Session, user: User, area_code: str) -> bool:
             RegionCoverage.starts_on <= today,
             RegionCoverage.ends_on >= today,
         )
-    ).scalar_one_or_none()
+    ).first()  # overlapping coverage rows are allowed; any one is enough
     return cov is not None
 
 
