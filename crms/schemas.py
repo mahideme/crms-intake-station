@@ -101,3 +101,17 @@ class TransferChildRequest(BaseModel):
 class ChildYearStateRequest(BaseModel):
     to_state: Literal["imported", "documents_received", "verified", "failed"]
     note: str = ""
+
+
+class AnnualRecordFields(BaseModel):
+    """Fields a user may set on a child's yearly record; anything left out is not changed."""
+    child_age: Optional[int] = None
+    health_status: Optional[str] = None
+    education_level: Optional[str] = None
+    school_name: Optional[str] = None
+    father_name: Optional[str] = None
+    mother_name: Optional[str] = None
+    guardian_name: Optional[str] = None
+    means_of_income: Optional[str] = None
+    collector_name: Optional[str] = None
+    remarks: Optional[str] = None

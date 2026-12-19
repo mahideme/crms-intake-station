@@ -39,12 +39,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import os
 import re
 import sys
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Optional
 
 import openpyxl
@@ -279,7 +281,23 @@ def to_int(value) -> Optional[int]:
 
 
 def write_annual_record(conn, child_id: str, year: int, v: dict, report: Report, remarks: Optional[str]) -> None:
-    """Update this child's record for the year in place (photo_verifications may point at it), else add one."""
+    """Update this child's record for the year in place (photo_verifications may point at it), else add one.
+
+    A record already past 'imported' (documents received, verified, failed), or started or edited in the
+    app, is left alone and reported, so a workbook never overwrites newer work."""
+    state = conn.execute(
+        "SELECT data_status, annual_id FROM annual_records WHERE child_id = %s AND reporting_year = %s",
+        (child_id, year),
+    ).fetchone()
+    if state and state[0] not in (None, "imported"):
+        report.counts[f"{year} records skipped (already {state[0]})"] += 1
+        return
+    if state and conn.execute(
+        "SELECT 1 FROM audit_logs WHERE entity_type = 'annual_record' AND entity_id = %s "
+        "AND action IN ('CHILD_YEAR_STARTED', 'CHILD_YEAR_EDITED') LIMIT 1", (state[1],)
+    ).fetchone():
+        report.counts[f"{year} records skipped (changed in the app)"] += 1
+        return
     # Keep the "replaces <old ID>" link when a main sheet later re-imports the new child for the same year:
     # the replacement step relies on it to avoid handing out a second ID.
     (old,) = conn.execute(
@@ -298,7 +316,8 @@ def write_annual_record(conn, child_id: str, year: int, v: dict, report: Report,
     updated = conn.execute(
         "UPDATE annual_records SET child_age = COALESCE(%s, child_age), health_status = %s, education_level = %s, "
         "father_name = %s, mother_name = %s, guardian_name = %s, means_of_income = %s, remarks = %s, "
-        "data_status = 'imported', updated_at = now() WHERE child_id = %s AND reporting_year = %s",
+        "data_status = 'imported', updated_at = now() WHERE child_id = %s AND reporting_year = %s "
+        "AND (data_status IS NULL OR data_status = 'imported')",
         (*record, child_id, year),
     ).rowcount
     if not updated:
@@ -331,6 +350,11 @@ def import_child_row(conn, sheet, row, v, year, areas, seen, report, replaced: b
     if not cell_text(v.get("name")):
         report.problem(sheet, row, f"{child_id} has no child name")
         return
+    moved_to = current_id(conn, child_id)
+    if moved_to:  # transferred since this workbook was made: update the child where it is now
+        report.notes.append(f"{child_id} was transferred; its row was applied to {moved_to}")
+        child_id = moved_to
+        area_id = conn.execute("SELECT area_id FROM children WHERE child_id = %s", (child_id,)).fetchone()[0]
     # A child on an "-old" sheet has been replaced; once Replaced, a child stays Replaced.
     added = conn.execute(
         "INSERT INTO children (child_id, area_id, woreda, kebele, full_name, status) "
@@ -348,11 +372,19 @@ def import_child_row(conn, sheet, row, v, year, areas, seen, report, replaced: b
 
 
 def next_child_id(conn, prefix: str) -> str:
+    """Next free number, never an ID a transferred child once had (child_codes)."""
     (highest,) = conn.execute(
-        "SELECT max(substring(child_id from %s)::int) FROM children WHERE child_id ~ %s",
-        (f"^{prefix}([0-9]+)$", f"^{prefix}[0-9]+$"),
+        "SELECT max(substring(c from %s)::int) FROM (SELECT child_id AS c FROM children WHERE child_id ~ %s "
+        "UNION ALL SELECT old_code FROM child_codes WHERE old_code ~ %s) x",
+        (f"^{prefix}([0-9]+)$", f"^{prefix}[0-9]+$", f"^{prefix}[0-9]+$"),
     ).fetchone()
     return f"{prefix}{(highest or 0) + 1}"
+
+
+def current_id(conn, child_id: str) -> Optional[str]:
+    """The child's ID today if child_id is one it had before a transfer, else None."""
+    row = conn.execute("SELECT child_id FROM child_codes WHERE old_code = %s", (child_id,)).fetchone()
+    return row[0] if row else None
 
 
 def import_replacement_row(conn, sheet, row, v, year, areas, report) -> None:
@@ -365,6 +397,11 @@ def import_replacement_row(conn, sheet, row, v, year, areas, report) -> None:
     if not cell_text(v.get("name")):
         report.problem(sheet, row, f"replacement form for {old_id} is not filled in yet (no child name)")
         return
+    moved_to = current_id(conn, old_id)
+    if moved_to:
+        report.notes.append(f"replaced child {old_id} was transferred; using {moved_to}")
+        old_id = moved_to
+        prefix, area_id = area_for(old_id, areas)
     if not conn.execute("SELECT 1 FROM children WHERE child_id = %s", (old_id,)).fetchone():
         report.problem(sheet, row, f"replaced child {old_id} is not in children (its '-old' row is missing)")
         return
@@ -427,6 +464,7 @@ def import_accounts(conn, path: str, report: Report, create_missing_children: bo
         if not CHILD_ID_RE.match(child_id):
             report.problem(sheet, row, f"ID '{child_id}' is not letters followed by digits")
             continue
+        child_id = current_id(conn, child_id) or child_id  # transferred since the workbook was made
         number, padded = normalize_account_number(v.get("number"))
         entry = {
             "beneficiary": cell_text(v.get("beneficiary")),
@@ -514,6 +552,11 @@ def run(kind: str, path: str, database_url: str, commit: bool, year: Optional[in
     with psycopg.connect(url) as conn:
         steps[kind](conn)
         if commit:
+            conn.execute(
+                "INSERT INTO audit_logs (action, entity_type, entity_id, details_json) VALUES (%s, %s, %s, %s)",
+                ("EXCEL_IMPORT", "import", kind,
+                 json.dumps({"note": Path(path).name, "after": dict(report.counts), "problems": len(report.problems)})),
+            )
             conn.commit()
         else:
             conn.rollback()
