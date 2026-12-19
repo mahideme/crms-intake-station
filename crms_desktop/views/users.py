@@ -81,7 +81,7 @@ class UsersView:
         row.addWidget(self.areas_list, 1)
         form = QFormLayout()
         self.new_area_code = QLineEdit()
-        self.new_area_code.setPlaceholderText("e.g. ABY")
+        self.new_area_code.setPlaceholderText("2-4 letters, e.g. ABY; check it, it can't be edited later")
         self.new_area_region = QLineEdit()
         add = QPushButton("Add area")
         add.clicked.connect(self.on_create_area)

@@ -42,7 +42,7 @@ def test_admin_adds_and_turns_off_areas(fresh_db):
         db.commit()
     c = TestClient(main.app)
     assert c.post("/admin/areas", headers=oh, json={"area_code": "NEW", "macro_region": "R"}).status_code == 403
-    assert c.post("/admin/areas", headers=h, json={"area_code": "a b", "macro_region": "R"}).status_code == 422
+    assert c.post("/admin/areas", headers=h, json={"area_code": "AB1", "macro_region": "R"}).status_code == 422
     r = c.post("/admin/areas", headers=h, json={"area_code": "new", "macro_region": "Region 1"})
     assert r.status_code == 200 and r.json()["area_code"] == "NEW"
     assert c.post("/admin/areas", headers=h, json={"area_code": "NEW", "macro_region": "R"}).status_code == 409
