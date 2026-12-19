@@ -35,7 +35,9 @@ def test_main_pc_setup_end_to_end(settings, tmp_path, monkeypatch):
     first_run.set_up_main_pc(settings, lines.append)
 
     text = env.read_text()
-    assert "crms_app" in text and settings.pg_password not in text.split("DATABASE_URL=")[1].split("@")[0]
+    saved_url = text.split("DATABASE_URL=")[1].splitlines()[0]
+    assert saved_url == settings.app_url and make_url(saved_url).username == "crms_app"
+    assert make_url(saved_url).password != settings.pg_password
     assert f"CRMS_BANK_KEY={settings.bank_key}" in text and "CRMS_API_URL=http://127.0.0.1:8000" in text
     with psycopg.connect(libpq_url(settings.app_url)) as conn:  # the app login works and sees the admin
         assert conn.execute("SELECT role, must_change_password FROM users WHERE username = 'boss'").fetchone() == (
