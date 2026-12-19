@@ -1,0 +1,81 @@
+"""Request bodies and the fixed value lists the API accepts."""
+
+import enum
+from typing import Optional
+
+from pydantic import BaseModel
+
+
+class DocType(str, enum.Enum):
+    """Document categories the API accepts. Add a value here to allow a new one."""
+
+    PHOTO_VERIFICATION = "photo_verification"
+    CHILD_PHOTO = "child_photo"
+    APPLICATION_FORM = "application_form"
+    ACCOUNT_BOOK = "account_book"
+    EDUCATION_INFO = "education_info"
+
+
+class TaskType(str, enum.Enum):
+    DOCUMENT_INTAKE = "document_intake"
+    PHOTO_VERIFICATION = "photo_verification"
+
+
+class IntakeMethod(str, enum.Enum):
+    FOLDER = "folder"
+    SCANNER = "scanner"
+    USB_SD = "usb_sd"
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class CreateBatchRequest(BaseModel):
+    area_code: str
+    task_type: TaskType
+    reporting_year: int
+    intake_method: IntakeMethod
+
+
+class ConfirmBatchRequest(BaseModel):
+    acknowledge_issues: bool = False
+
+
+class DistributeBatchRequest(BaseModel):
+    employee_user_id: str
+
+
+class MatchUnmatchedRequest(BaseModel):
+    child_id: str
+    doc_type: DocType = DocType.PHOTO_VERIFICATION
+
+
+class ConfirmDocumentRequest(BaseModel):
+    # Optional correction: confirm the document for a different child of the same region.
+    child_id: Optional[str] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class CreateUserRequest(BaseModel):
+    username: str
+    full_name: str
+    role: str
+    assigned_cluster: Optional[str] = None
+    temporary_password: str
+
+
+class ResetPasswordRequest(BaseModel):
+    temporary_password: str
+
+
+class SetActiveRequest(BaseModel):
+    is_active: bool
+
+class FinishChildRequest(BaseModel):
+    outcome: str
+    failure_reason: Optional[str] = None

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+import crms.routes.batches
 import main
 from factories import add_area, add_batch, add_doc, add_user, login_headers
 
@@ -46,7 +47,7 @@ def test_failed_upload_leaves_no_orphan_file(world, monkeypatch):
     def broken_audit(*a, **k):
         raise RuntimeError("database went away")
 
-    monkeypatch.setattr(main, "audit", broken_audit)
+    monkeypatch.setattr(crms.routes.batches, "audit", broken_audit)
     with pytest.raises(RuntimeError):
         world["client"].post(
             f"/batches/{world['batch']}/documents",
