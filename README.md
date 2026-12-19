@@ -29,6 +29,48 @@ pip install -r requirements.txt
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
+## Deploy on the host PC (Windows)
+
+One-time install, as an administrator, in the folder the app will live in
+(for example `C:\CRMS\app`):
+
+```
+git clone https://github.com/mahideme/crms-intake-station.git C:\CRMS\app
+cd C:\CRMS\app
+py -3.12 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+copy .env.example .env   (then fill in DATABASE_URL)
+```
+
+Set up the database as above, then create a Task Scheduler task:
+
+- Name `CRMS API`; "Run whether user is logged on or not"; trigger "At startup".
+- Action: start `C:\CRMS\app\scripts\run_api.cmd`.
+- Settings: "If the task fails, restart every 1 minute", up to 999 times;
+  untick "Stop the task if it runs longer than".
+
+Start it once by hand and open http://127.0.0.1:8000/health; it should say
+`"status": "ok"`. Logs go to `C:\CRMS\app\logs\api.log`.
+
+If other PCs must reach the API, set `CRMS_API_HOST=0.0.0.0` for the task and
+allow port 8000 in Windows Firewall for the **Private** (LAN) profile only.
+
+### Upgrade
+
+1. Run a backup and `verify` (see Backups) and note the current version:
+   `git rev-parse --short HEAD`.
+2. `git pull`, then `.venv\Scripts\pip install -r requirements.txt`.
+3. Re-run `migrate_crms.sql`, then `create_app_role.sql` (both safe to re-run).
+4. Restart the task: `schtasks /End /TN "CRMS API"` then
+   `schtasks /Run /TN "CRMS API"`. Check `/health`.
+
+### Roll back
+
+1. `git checkout <the version noted in step 1>` and restart the task.
+2. Only if the database update broke something: restore the backup taken in
+   step 1 into a new database with `pg_restore`, point `DATABASE_URL` at it,
+   and restart. Run `restore-drill` first if unsure the backup is good.
+
 ## Run the tests
 
 The tests need an empty, throwaway database. They drop and rebuild it on every
