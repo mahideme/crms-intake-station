@@ -153,7 +153,7 @@ class AuditLog(Base):
     action = Column(String(80), nullable=False)
     entity_type = Column(String(50), nullable=False)
     entity_id = Column(String(64), nullable=False)
-    details_json = Column(JSONB)
+    details_json = Column(JSONB(none_as_null=True))
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -183,6 +183,18 @@ class AnnualRecord(Base):
     remarks = Column(Text)
     data_status = Column(String(20))
     updated_at = Column(DateTime(timezone=True))
+
+
+class ChildCode(Base):
+    """A Child ID the child had before a transfer (audit T1-4)."""
+    __tablename__ = "child_codes"
+    code_id = Column(Integer, primary_key=True, autoincrement=True)
+    child_id = Column(String(30), ForeignKey("children.child_id", onupdate="CASCADE"), nullable=False)
+    old_code = Column(String(30), nullable=False, unique=True)
+    old_area_code = Column(String(20), nullable=False)
+    retired_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    reason = Column(Text, nullable=False)
+    changed_by = Column(String(36), ForeignKey("users.user_id"))
 
 
 class BankAccount(Base):

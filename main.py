@@ -4,7 +4,8 @@ The code lives in the crms package (audit T1-3):
   crms/config.py    settings and limits        crms/db.py        engine and table models
   crms/schemas.py   request bodies, enums      crms/files.py     safe paths, atomic copies, previews
   crms/security.py  passwords, sessions, roles, region access, audit log
-  crms/routes/      session, admin, batches, review, employee endpoints
+  crms/routes/      session, admin, batches, review, employee, children endpoints
+  crms/child_year.py  allowed child-year state changes
 
 The names below are re-exported so scripts and tests can keep using `main.X`.
 """
@@ -31,6 +32,7 @@ from crms.db import (  # noqa: F401
     Batch,
     BatchChild,
     Child,
+    ChildCode,
     DocumentPhoto,
     Notification,
     PhotoVerification,
@@ -45,7 +47,7 @@ from crms.db import (  # noqa: F401
 )
 from crms.files import atomic_copy, build_preview, path_inside, safe_component, sha256_of  # noqa: F401
 from crms.logs import log, request_log, setup_logging
-from crms.routes import admin, batches, employee, review, session
+from crms.routes import admin, batches, children, employee, review, session
 from crms.security import audit, has_region_access, hash_password, hash_session_token, verify_password  # noqa: F401
 
 setup_logging(LOG_DIR)
@@ -54,5 +56,5 @@ if DATABASE_URL.split("://", 1)[-1].startswith("postgres:"):
 
 app = FastAPI(title="CRMS Document Receiving & Organizing Service", version="1.0.0")
 app.middleware("http")(request_log)
-for module in (session, admin, batches, review, employee):
+for module in (session, admin, batches, review, employee, children):
     app.include_router(module.router)

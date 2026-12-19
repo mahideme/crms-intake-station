@@ -30,3 +30,15 @@ def test_doc_confirm_records_before_and_after(fresh_db):
 
     assert c.get("/children/ABY0002", headers=h).status_code == 200
     assert len(_entries("CHILD_VIEWED")) == 1
+
+
+def test_audit_without_details_stores_sql_null(fresh_db):
+    import psycopg
+
+    from conftest import TEST_DB_URL, libpq_url
+
+    with main.SessionLocal() as db:
+        main.audit(db, None, "X", "test", "1")
+        db.commit()
+    with psycopg.connect(libpq_url(TEST_DB_URL)) as conn:
+        assert conn.execute("SELECT details_json IS NULL FROM audit_logs WHERE action = 'X'").fetchone()[0]

@@ -1,7 +1,7 @@
 """Request bodies and the fixed value lists the API accepts."""
 
 import enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel
 
@@ -91,3 +91,13 @@ class SetActiveRequest(BaseModel):
 class FinishChildRequest(BaseModel):
     outcome: str
     failure_reason: Optional[str] = None
+
+
+class TransferChildRequest(BaseModel):
+    to_area_code: str
+    reason: str
+
+
+class ChildYearStateRequest(BaseModel):
+    to_state: Literal["imported", "documents_received", "verified", "failed"]
+    note: str = ""
