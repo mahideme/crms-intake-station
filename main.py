@@ -498,10 +498,25 @@ def get_current_user(user: User = Depends(get_session_user)) -> User:
     return user
 
 
+MIN_FREE_DISK_BYTES = 2 * 1024**3
+
+
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
-    db.execute(select(1))
-    return {"status": "ok", "timestamp": datetime.utcnow().isoformat()}
+    """Database reachable and enough disk for photos; 503 otherwise, so monitoring notices (audit T2-4)."""
+    problems = []
+    try:
+        db.execute(select(1))
+    except Exception as exc:  # noqa: BLE001 - reported, not raised
+        problems.append(f"database: {type(exc).__name__}")
+    free = shutil.disk_usage(STORAGE_ROOT).free
+    if free < MIN_FREE_DISK_BYTES:
+        problems.append(f"disk: only {free // 1024**2} MB free under {STORAGE_ROOT}")
+    body = {"status": "error" if problems else "ok", "problems": problems, "disk_free_mb": free // 1024**2,
+            "timestamp": datetime.utcnow().isoformat()}
+    if problems:
+        raise HTTPException(status_code=503, detail=body)
+    return body
 
 
 @app.post("/session/login")
