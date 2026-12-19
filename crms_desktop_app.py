@@ -1,4 +1,4 @@
-"""Start the CRMS intake desktop app. The code lives in the crms_desktop package."""
+"""Start the CRMS desktop app: the sign-in window first, then the main window. Code is in crms_desktop."""
 
 import sys
 
@@ -14,7 +14,10 @@ if __name__ == "__main__":
     try:
         win = CRMSIntakeStationWindow()
     except ValueError as exc:  # e.g. CRMS_API_URL is http:// to another PC
-        QMessageBox.critical(None, "CRMS cannot start", f"{exc}\nCheck CRMS_API_URL in .env.")
+        QMessageBox.critical(None, "CRMS can't start",
+                             f"The server address in the settings isn't allowed.\n\n{exc}\n\n"
+                             "Ask your admin to check CRMS_API_URL in the .env file.")
         sys.exit(1)
-    win.show()
+    if not win.ask_sign_in():
+        sys.exit(0)
     sys.exit(app.exec())

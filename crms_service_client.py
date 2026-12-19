@@ -13,9 +13,10 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 class CRMSApiError(RuntimeError):
-    def __init__(self, status_code: int, detail: Any):
+    def __init__(self, status_code: int, detail: Any, request_id: str = ""):
         self.status_code = status_code
         self.detail = detail
+        self.request_id = request_id
         super().__init__(f"HTTP {status_code}: {detail}")
 
 
@@ -81,7 +82,7 @@ class CRMSServiceClient:
                 detail: Any = resp.json()
             except ValueError:
                 detail = resp.text
-            raise CRMSApiError(resp.status_code, detail)
+            raise CRMSApiError(resp.status_code, detail, resp.headers.get("X-Request-ID", ""))
         return resp
 
     # --- Health & Session ---

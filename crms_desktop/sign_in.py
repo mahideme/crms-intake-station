@@ -1,0 +1,204 @@
+"""Sign-in window shown before the main window, with the first-time password change on a second page."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from api_worker import BackgroundRunner
+from crms_desktop.messages import friendly_error
+from crms_service_client import CRMSServiceClient, SessionInfo
+
+MIN_PASSWORD_LENGTH = 10  # same rule as the server (crms/config.py)
+
+
+def _error_label() -> QLabel:
+    label = QLabel()
+    label.setWordWrap(True)
+    label.setStyleSheet("color: #b00020;")
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return label
+
+
+class SignInDialog(QDialog):
+    def __init__(self, client: CRMSServiceClient, notice: str = "", parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.client = client
+        self.session: Optional[SessionInfo] = None
+        self.runner = BackgroundRunner(self)
+        self.settings = QSettings("CRMS", "Desktop")
+        self.setWindowTitle("CRMS — Sign in")
+        self.setMinimumWidth(420)
+        self.setStyleSheet("QLineEdit, QPushButton { font-size: 14px; padding: 6px; }")
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_sign_in_page(notice))
+        self.pages.addWidget(self._build_new_password_page())
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.pages)
+        server = QLabel(f"Server: {client.base_url}")
+        server.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(server)
+
+    # --- page 1: user name and password ---
+
+    def _build_sign_in_page(self, notice: str) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        heading = QLabel("CRMS Child Records")
+        heading.setStyleSheet("font-size: 20px; font-weight: bold;")
+        layout.addWidget(heading)
+        layout.addWidget(QLabel("Sign in to start work."))
+
+        self.notice_label = QLabel(notice)
+        self.notice_label.setWordWrap(True)
+        self.notice_label.setStyleSheet("color: #8a5a00;")
+        self.notice_label.setVisible(bool(notice))
+        layout.addWidget(self.notice_label)
+
+        form = QFormLayout()
+        self.user_edit = QLineEdit(str(self.settings.value("last_user", "")))
+        self.pass_edit = QLineEdit()
+        self.pass_edit.setEchoMode(QLineEdit.Password)
+        form.addRow("User name:", self.user_edit)
+        form.addRow("Password:", self.pass_edit)
+        layout.addLayout(form)
+
+        self.sign_in_error = _error_label()
+        layout.addWidget(self.sign_in_error)
+
+        self.sign_in_btn = QPushButton("Sign in")
+        self.sign_in_btn.setDefault(True)
+        self.sign_in_btn.clicked.connect(self.on_sign_in)
+        layout.addWidget(self.sign_in_btn)
+        hint = QLabel("Forgot your password? Ask your admin to reset it.")
+        hint.setStyleSheet("color: gray;")
+        layout.addWidget(hint)
+        (self.pass_edit if self.user_edit.text() else self.user_edit).setFocus()
+        return page
+
+    def on_sign_in(self) -> None:
+        username, password = self.user_edit.text().strip(), self.pass_edit.text()
+        if not username or not password:
+            self.sign_in_error.setText("Type your user name and password.")
+            return
+        self.sign_in_error.setText("Signing in…")
+        self.sign_in_btn.setEnabled(False)
+        self.runner.run(fn=lambda: self.client.login(username, password),
+                        on_success=self._on_signed_in, on_error=self._on_sign_in_failed)
+
+    def _on_signed_in(self, info: SessionInfo) -> None:
+        self.sign_in_btn.setEnabled(True)
+        self.sign_in_error.clear()
+        self.settings.setValue("last_user", info.username)
+        self.session = info
+        if info.must_change_password:
+            self.pages.setCurrentIndex(1)
+            self.new_pass_edit.setFocus()
+            return
+        self.accept()
+
+    def _on_sign_in_failed(self, exc: Exception) -> None:
+        self.sign_in_btn.setEnabled(True)
+        text, details = friendly_error(exc)
+        self.sign_in_error.setText(text)
+        self.sign_in_error.setToolTip(details)
+        self.pass_edit.selectAll()
+        self.pass_edit.setFocus()
+
+    # --- page 2: choose a new password ---
+
+    def _build_new_password_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        heading = QLabel("Choose your own password")
+        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(heading)
+        intro = QLabel("You signed in with a temporary password. Choose a new one that only you know: "
+                       f"at least {MIN_PASSWORD_LENGTH} characters, and not your user name.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        form = QFormLayout()
+        self.new_pass_edit = QLineEdit()
+        self.again_pass_edit = QLineEdit()
+        for edit in (self.new_pass_edit, self.again_pass_edit):
+            edit.setEchoMode(QLineEdit.Password)
+        form.addRow("New password:", self.new_pass_edit)
+        form.addRow("Type it again:", self.again_pass_edit)
+        layout.addLayout(form)
+
+        self.new_pass_error = _error_label()
+        layout.addWidget(self.new_pass_error)
+        self.save_pass_btn = QPushButton("Save and continue")
+        self.save_pass_btn.clicked.connect(self.on_save_password)
+        layout.addWidget(self.save_pass_btn)
+        back = QPushButton("Cancel")
+        back.clicked.connect(self._back_to_sign_in)
+        layout.addWidget(back)
+        layout.addStretch(1)
+        return page
+
+    def on_save_password(self) -> None:
+        new, again = self.new_pass_edit.text(), self.again_pass_edit.text()
+        if len(new) < MIN_PASSWORD_LENGTH:
+            self.new_pass_error.setText(f"The password needs at least {MIN_PASSWORD_LENGTH} characters.")
+            return
+        if new != again:
+            self.new_pass_error.setText("The two passwords are not the same. Type them again.")
+            return
+        if self.session and new.strip().lower() == self.session.username.strip().lower():
+            self.new_pass_error.setText("The password can't be your user name.")
+            return
+        current = self.pass_edit.text()
+        self.save_pass_btn.setEnabled(False)
+        self.new_pass_error.setText("Saving…")
+        self.runner.run(fn=lambda: self.client.change_password(current, new),
+                        on_success=self._on_password_saved, on_error=self._on_password_failed)
+
+    def _on_password_saved(self, _result) -> None:
+        self.save_pass_btn.setEnabled(True)
+        self.session.must_change_password = False
+        self.pass_edit.clear()
+        self.accept()
+
+    def _on_password_failed(self, exc: Exception) -> None:
+        self.save_pass_btn.setEnabled(True)
+        text, details = friendly_error(exc)
+        self.new_pass_error.setText(text)
+        self.new_pass_error.setToolTip(details)
+
+    def _back_to_sign_in(self) -> None:
+        try:
+            self.client.logout()
+        except Exception:  # noqa: BLE001 - already signed out on the server is fine
+            pass
+        self.session = None
+        for edit in (self.pass_edit, self.new_pass_edit, self.again_pass_edit):
+            edit.clear()
+        self.new_pass_error.clear()
+        self.pages.setCurrentIndex(0)
+        self.pass_edit.setFocus()
+
+    def done(self, result: int) -> None:
+        # The window is thrown away after it closes; a sign-in thread still finishing would crash Qt.
+        for thread, _task in list(self.runner._threads):
+            thread.quit()
+            thread.wait(5000)
+        super().done(result)
+
+    def reject(self) -> None:
+        if self.session is not None:  # closed on the password page: don't leave a half-open session
+            self._back_to_sign_in()
+        super().reject()
