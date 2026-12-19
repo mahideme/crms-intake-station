@@ -6,7 +6,7 @@ import re
 import secrets
 import shutil
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -45,6 +45,11 @@ for folder in (ORIGINALS_DIR, ORGANIZED_DIR, STAGING_DIR, PREVIEW_CACHE_DIR):
     folder.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+def utcnow() -> datetime:
+    """Current UTC time, naive, because every timestamp column stores naive UTC (audit T2-8)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def sha256_of(path: Path) -> str:
@@ -116,8 +121,8 @@ class SessionRecord(Base):
     __tablename__ = "sessions"
     session_token = Column(String(128), primary_key=True)
     user_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    last_seen_at = Column(DateTime, default=utcnow, nullable=False)
     expires_at = Column(DateTime, nullable=False)
     revoked_at = Column(DateTime)
 
@@ -147,7 +152,7 @@ class Batch(Base):
     distributed_at = Column(DateTime)
     completed_at = Column(DateTime)
     completed_by = Column(String(36), ForeignKey("users.user_id"))
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
 
 class BatchChild(Base):
@@ -173,7 +178,7 @@ class DocumentPhoto(Base):
     storage_path = Column(String(500), nullable=False)
     revision_number = Column(Integer, default=1)
     is_active_revision = Column(Boolean, default=True)
-    uploaded_at = Column(DateTime, default=datetime.utcnow)
+    uploaded_at = Column(DateTime, default=utcnow)
     batch_id = Column(String(36), ForeignKey("batches.batch_id"))
     match_status = Column(String(20), default="unassociated", nullable=False)
     idempotency_key = Column(String(100), unique=True)
@@ -189,7 +194,7 @@ class UnmatchedPhoto(Base):
     reporting_year = Column(Integer, nullable=False)
     reason = Column(String(255))
     uploaded_by = Column(String(50))
-    uploaded_at = Column(DateTime, default=datetime.utcnow)
+    uploaded_at = Column(DateTime, default=utcnow)
     is_resolved = Column(Boolean, default=False)
     matched_child_id = Column(String(30))
 
@@ -211,7 +216,7 @@ class AuditLog(Base):
     entity_type = Column(String(50), nullable=False)
     entity_id = Column(String(64), nullable=False)
     details_json = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
 
 class Notification(Base):
@@ -220,7 +225,7 @@ class Notification(Base):
     recipient_user_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
     message = Column(Text, nullable=False)
     is_read = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
 
 class DocType(str, enum.Enum):
@@ -470,7 +475,7 @@ def get_session_user(
 ) -> User:
     """The signed-in user, even if they still have to change their password."""
     token = _bearer_token(authorization)
-    now = datetime.utcnow()
+    now = utcnow()
 
     sess = db.execute(
         select(SessionRecord).where(SessionRecord.session_token == hash_session_token(token))
@@ -513,7 +518,7 @@ def health(db: Session = Depends(get_db)):
     if free < MIN_FREE_DISK_BYTES:
         problems.append(f"disk: only {free // 1024**2} MB free under {STORAGE_ROOT}")
     body = {"status": "error" if problems else "ok", "problems": problems, "disk_free_mb": free // 1024**2,
-            "timestamp": datetime.utcnow().isoformat()}
+            "timestamp": utcnow().isoformat()}
     if problems:
         raise HTTPException(status_code=503, detail=body)
     return body
@@ -521,7 +526,7 @@ def health(db: Session = Depends(get_db)):
 
 @app.post("/session/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    now = datetime.utcnow()
+    now = utcnow()
     user = db.execute(select(User).where(User.username == payload.username)).scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -571,14 +576,14 @@ def logout(
         select(SessionRecord).where(SessionRecord.session_token == hash_session_token(token))
     ).scalar_one_or_none()
     if sess:
-        sess.revoked_at = datetime.utcnow()
+        sess.revoked_at = utcnow()
     audit(db, user.user_id, "LOGOUT", "user", user.user_id)
     db.commit()
     return {"logged_out": True}
 
 
 def _revoke_sessions(db: Session, user_id: str, keep_token_hash: Optional[str] = None) -> None:
-    now = datetime.utcnow()
+    now = utcnow()
     for s in db.execute(
         select(SessionRecord).where(SessionRecord.user_id == user_id, SessionRecord.revoked_at.is_(None))
     ).scalars():
@@ -1061,7 +1066,7 @@ def confirm_batch(
 
     batch.stage = "Confirmed"
     batch.issues_acknowledged = payload.acknowledge_issues or not unconfirmed
-    batch.confirmed_at = datetime.utcnow()
+    batch.confirmed_at = utcnow()
     audit(
         db,
         user.user_id,
@@ -1126,7 +1131,7 @@ def distribute_batch(
     batch.stage = "Distributed"
     batch.work_status = "Not Started"
     batch.assigned_user_id = employee.user_id
-    batch.distributed_at = datetime.utcnow()
+    batch.distributed_at = utcnow()
 
     db.add(
         Notification(
@@ -1248,7 +1253,7 @@ def finish_child(
         raise HTTPException(status_code=422, detail="Outcome must be 'done' or 'failed'")
 
     item.processed_by = user.user_id
-    item.processed_at = datetime.utcnow()
+    item.processed_at = utcnow()
     audit(
         db,
         user.user_id,
