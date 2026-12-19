@@ -1,6 +1,7 @@
 """T3-5 dashboard and exports: scoped to the user's areas, stamped, bank masked, audited."""
 
 import io
+import os
 import uuid
 
 import pytest
@@ -75,3 +76,46 @@ def test_excel_keeps_formula_like_text_as_text(world):
     wb = load_workbook(io.BytesIO(api.get("/exports/yearly.xlsx?year=2026", headers=h["org"]).content))
     cell = wb["Children"]["D5"]
     assert cell.value == "=HYPERLINK(\"x\")" and cell.data_type == "s"
+
+
+def test_make_test_data_fills_a_test_database(fresh_db, monkeypatch):
+    import importlib.util
+
+    from conftest import REPO_ROOT
+    from crms import bank_crypto
+
+    monkeypatch.setenv("CRMS_BANK_KEY", bank_crypto.new_key())
+    spec = importlib.util.spec_from_file_location("mtd", REPO_ROOT / "scripts" / "make_test_data.py")
+    mtd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mtd)
+    ok = "C:\\CRMS_test_data"
+    assert mtd.target_problem("crms_live", ok)
+    assert mtd.target_problem("crms_latest", ok)
+    assert mtd.target_problem("crms_test", "")
+    assert mtd.target_problem("crms_test", "C:\\CRMS_Data")
+    assert mtd.target_problem("crms_test", ok) is None and mtd.target_problem("x_test", ok) is None
+    monkeypatch.setattr(mtd, "SHELL_STORAGE_ROOT", ok)
+    monkeypatch.setattr(mtd, "database_name", lambda: "crms_test")  # fresh_db's real name varies
+    assert mtd.main() == 0
+    assert mtd.main() == 1  # refuses a database that already has data
+    with main.SessionLocal() as db:
+        assert db.query(main.Child).count() == 22 and db.query(main.User).count() == 4
+        assert db.query(main.BankAccount).count() == 20
+    c = TestClient(main.app)
+    token = c.post("/session/login", json={"username": "org1", "password": "Test-Pass-2026"}).json()
+    assert "token" in str(token).lower() or "session" in str(token).lower()
+
+
+def test_make_test_data_checks_the_url_the_app_uses(tmp_path):
+    """CRMS_DATABASE_URL wins over DATABASE_URL in the app, so the script must check it (no DB is contacted)."""
+    import subprocess
+    import sys
+
+    from conftest import REPO_ROOT
+
+    env = {**os.environ, "CRMS_DATABASE_URL": "postgresql+psycopg://x@127.0.0.1:1/crms_live",
+           "DATABASE_URL": "postgresql+psycopg://x@127.0.0.1:1/crms_test",
+           "CRMS_STORAGE_ROOT": str(tmp_path / "crms_test_data")}
+    r = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "make_test_data.py")], env=env, cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and "crms_live" in r.stdout
