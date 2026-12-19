@@ -74,3 +74,32 @@ def test_audit_log_is_append_only(fresh_db):
         for stmt in ("UPDATE audit_logs SET action = 'Y'", "DELETE FROM audit_logs", "TRUNCATE audit_logs"):
             with pytest.raises(psycopg.errors.RaiseException):
                 conn.execute(stmt)
+
+
+def test_0002_keeps_old_audit_text_and_reads_old_times_as_utc(fresh_db):
+    """Rows written before 0002: plain-text details and naive UTC times survive the type change."""
+    import datetime
+
+    import psycopg
+    from alembic import command
+    from alembic.config import Config
+
+    from conftest import REPO_ROOT, SCHEMA_SQL, TEST_DB_URL, libpq_url
+
+    with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+        conn.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
+        conn.execute("INSERT INTO audit_logs (action, entity_type, entity_id, details_json, created_at) VALUES "
+                     "('A', 't', '1', 'plain old text', '2026-01-02 03:04:05'), "
+                     "('B', 't', '2', '{\"note\": \"json\"}', '2026-01-02 03:04:05'), "
+                     "('C', 't', '3', NULL, '2026-01-02 03:04:05')")
+    command.upgrade(Config(REPO_ROOT / "alembic.ini"), "head")
+    with psycopg.connect(libpq_url(TEST_DB_URL)) as conn:
+        rows = conn.execute("SELECT action, details_json, created_at FROM audit_logs ORDER BY action").fetchall()
+        naive = conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' "
+                             "AND data_type = 'timestamp without time zone'").fetchone()[0]
+    assert [r[1] for r in rows] == [{"note": "plain old text"}, {"note": "json"}, None]
+    utc = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+    assert all(r[2] == utc for r in rows)
+    assert naive == 0

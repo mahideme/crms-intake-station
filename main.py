@@ -15,6 +15,8 @@ from pathlib import Path  # noqa: F401
 from fastapi import FastAPI, HTTPException  # noqa: F401
 
 from crms.config import (  # noqa: F401
+    DATABASE_URL,
+    LOG_DIR,
     ORGANIZED_DIR,
     ORIGINALS_DIR,
     PREVIEW_CACHE_DIR,
@@ -42,9 +44,15 @@ from crms.db import (  # noqa: F401
     utcnow,
 )
 from crms.files import atomic_copy, build_preview, path_inside, safe_component, sha256_of  # noqa: F401
+from crms.logs import log, request_log, setup_logging
 from crms.routes import admin, batches, employee, review, session
 from crms.security import audit, has_region_access, hash_password, hash_session_token, verify_password  # noqa: F401
 
+setup_logging(LOG_DIR)
+if DATABASE_URL.split("://", 1)[-1].startswith("postgres:"):
+    log.warning("DATABASE_URL signs in as the postgres superuser; use the crms_app login (create_app_role.sql)")
+
 app = FastAPI(title="CRMS Document Receiving & Organizing Service", version="1.0.0")
+app.middleware("http")(request_log)
 for module in (session, admin, batches, review, employee):
     app.include_router(module.router)

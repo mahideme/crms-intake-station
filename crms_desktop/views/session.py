@@ -143,9 +143,14 @@ class SessionView:
         if not new_url:
             QMessageBox.warning(self, "Invalid URL", "FastAPI Base URL cannot be empty.")
             return
+        try:
+            new_client = CRMSServiceClient(base_url=new_url, verify=os.getenv("CRMS_API_CA"))
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid URL", str(exc))
+            return
         was_logged_in = self.session is not None
         self.client.close()
-        self.client = CRMSServiceClient(base_url=new_url, verify=os.getenv("CRMS_API_CA"))
+        self.client = new_client
         self.session = None
         self.logout_btn.setEnabled(False)
         if was_logged_in:

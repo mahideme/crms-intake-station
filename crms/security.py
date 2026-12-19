@@ -63,7 +63,7 @@ def audit(
     before: Optional[dict] = None,
     after: Optional[dict] = None,
 ) -> None:
-    """Append an audit entry; details_json is JSON text: {"note", "before", "after"} (audit T2-3)."""
+    """Append an audit entry; details_json is JSONB: {"note", "before", "after"} (audit T2-3)."""
     payload = {"note": details} if details else {}
     if before is not None or after is not None:
         payload.update(before=before, after=after)
@@ -73,7 +73,7 @@ def audit(
             action=action,
             entity_type=entity_type,
             entity_id=entity_id,
-            details_json=json.dumps(payload, default=str) if payload else None,
+            details_json=json.loads(json.dumps(payload, default=str)) if payload else None,
         )
     )
 
