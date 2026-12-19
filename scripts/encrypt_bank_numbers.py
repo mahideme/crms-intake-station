@@ -16,12 +16,14 @@ import sys
 from pathlib import Path
 
 import psycopg
+from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from crms.bank_crypto import encrypt_plaintext, load_key, new_key  # noqa: E402
 
 
 def main(argv=None) -> int:
+    load_dotenv()  # CRMS_BANK_KEY and CRMS_MIGRATE_DATABASE_URL from .env, like the API
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--new-key", action="store_true", help="print a new random key and stop")
     p.add_argument("--database-url", default=os.environ.get("CRMS_MIGRATE_DATABASE_URL", ""))

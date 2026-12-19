@@ -53,6 +53,7 @@ from typing import Callable, Optional
 
 import openpyxl
 import psycopg
+from dotenv import load_dotenv
 
 CHILD_ID_RE = re.compile(r"^([A-Z]{2,4})(\d+)$")
 SKIP_SHEET_WORDS = ("OLD", "REPLACE", "HERE")
@@ -519,17 +520,24 @@ def import_accounts(conn, path: str, report: Report, create_missing_children: bo
             report.counts["accounts stored as needs_check (on check list)"] += 1
         if e["number"]:
             holders_by_number[e["number"]].add(child_id)
-        added = conn.execute(
+        # An account someone checked, approved, rejected or proposed a change for in the app is left alone.
+        written = conn.execute(
             "INSERT INTO bank_accounts (account_id, child_id, beneficiary_name, current_holder, current_number, "
             "current_branch, status, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, now()) "
             "ON CONFLICT (child_id) DO UPDATE SET beneficiary_name = EXCLUDED.beneficiary_name, "
             "current_holder = EXCLUDED.current_holder, current_number = EXCLUDED.current_number, "
             "current_branch = EXCLUDED.current_branch, status = EXCLUDED.status, updated_at = now() "
+            "WHERE coalesce(bank_accounts.status, 'imported') IN ('imported', 'needs_check') "
+            "AND bank_accounts.proposed_by IS NULL AND bank_accounts.checked_by IS NULL "
             "RETURNING (xmax = 0)",
             (str(uuid.uuid4()), child_id, (e["beneficiary"] or e["holder"] or child_id)[:150],
              e["holder"][:150] or None, e["number"][:50] or None, e["branch"][:100] or None, status),
-        ).fetchone()[0]
-        report.counts["accounts added" if added else "accounts updated"] += 1
+        ).fetchone()
+        if written is None:
+            report.counts["accounts skipped (checked or changed in the app)"] += 1
+            report.notes.append(f"{child_id}: account not updated, it was checked or changed in the app")
+            continue
+        report.counts["accounts added" if written[0] else "accounts updated"] += 1
     shared = [n for n, ids in holders_by_number.items() if len(ids) > 1]
     if shared:
         report.counts["account numbers shared by 2+ children (siblings/guardian)"] = len(shared)
@@ -581,6 +589,7 @@ def run(kind: str, path: str, database_url: str, commit: bool, year: Optional[in
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    load_dotenv()  # CRMS_BANK_KEY and the database URL from .env, like the API
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("kind", choices=("areas", "children", "accounts"))
     p.add_argument("workbook")

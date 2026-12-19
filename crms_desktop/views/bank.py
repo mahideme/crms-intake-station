@@ -66,6 +66,10 @@ class BankView:
 
         check = QGroupBox("Check a proposed change (not your own)")
         lay = QHBoxLayout(check)
+        self.bank_check_number_edit = QLineEdit()
+        self.bank_check_number_edit.setPlaceholderText("Full number from the bank book (to approve)")
+        self.bank_check_number_edit.setEchoMode(QLineEdit.Password)
+        lay.addWidget(self.bank_check_number_edit, 1)
         self.bank_note_edit = QLineEdit()
         self.bank_note_edit.setPlaceholderText("Note (required to reject)")
         lay.addWidget(self.bank_note_edit, 1)
@@ -78,7 +82,7 @@ class BankView:
         right.addStretch(1)
         body.addLayout(right, 1)
         root.addLayout(body, 1)
-        self._bank_shown = None
+        self._bank_shown = None  # (child_id, proposed_at of the proposal on screen or None)
         return page
 
     def on_load_bank_queue(self) -> None:
@@ -115,7 +119,7 @@ class BankView:
         item = self.bank_list.currentItem()
         if not item or item.data(Qt.UserRole) != acc["child_id"]:
             return  # a slow answer for a child that is no longer selected
-        self._bank_shown = acc["child_id"]
+        self._bank_shown = (acc["child_id"], (acc.get("proposed") or {}).get("at"))
         lines = [f"{acc['child_id']}  {acc.get('beneficiary_name') or ''}  status: {acc.get('status') or 'none'}",
                  f"Current: {acc.get('number') or '-'}  holder {acc.get('holder') or '-'}  "
                  f"branch {acc.get('branch') or '-'}"]
@@ -128,7 +132,7 @@ class BankView:
         self.bank_detail_label.setText("\n".join(lines))
 
     def on_propose_bank(self) -> None:
-        child_id = self._bank_shown
+        child_id = self._bank_shown[0] if self._bank_shown else None
         holder, number = self.bank_holder_edit.text().strip(), self.bank_number_edit.text().strip()
         if not child_id or not holder or not number:
             QMessageBox.warning(self, "Missing details", "Choose a child and fill in holder and number.")
@@ -136,19 +140,30 @@ class BankView:
         branch = self.bank_branch_edit.text().strip()
         self.bank_number_edit.clear()
         self.runner.run(fn=lambda: self.client.propose_bank(child_id, holder, number, branch),
-                        on_success=self._on_bank_saved, on_error=self._on_error)
+                        on_success=self._on_bank_saved, on_error=self._on_bank_error)
 
     def on_check_bank(self, approve: bool) -> None:
-        child_id = self._bank_shown
-        note = self.bank_note_edit.text().strip()
-        if not child_id:
+        if not self._bank_shown:
+            return
+        child_id, proposed_at = self._bank_shown
+        number, note = self.bank_check_number_edit.text().strip(), self.bank_note_edit.text().strip()
+        if not proposed_at:
+            QMessageBox.information(self, "Nothing to check", "This account has no proposed change.")
+            return
+        if approve and not number:
+            QMessageBox.warning(self, "Number needed", "Type the full number from the bank book to approve.")
             return
         if not approve and not note:
             QMessageBox.warning(self, "Note needed", "Say why the change is rejected.")
             return
         self._bank_shown = None  # one click, one decision
-        self.runner.run(fn=lambda: self.client.check_bank(child_id, approve, note),
-                        on_success=self._on_bank_saved, on_error=self._on_error)
+        self.bank_check_number_edit.clear()
+        self.runner.run(fn=lambda: self.client.check_bank(child_id, approve, proposed_at, number, note),
+                        on_success=self._on_bank_saved, on_error=self._on_bank_error)
+
+    def _on_bank_error(self, exc: Exception) -> None:
+        self._on_error(exc)
+        self.on_select_bank(self.bank_list.currentItem())  # show the account again, buttons work again
 
     def _on_bank_saved(self, acc: dict) -> None:
         self.bank_note_edit.clear()

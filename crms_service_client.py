@@ -242,8 +242,21 @@ class CRMSServiceClient:
         payload = {"holder": holder, "number": number, "branch": branch}
         return self._request("POST", f"/bank/{child_id}/proposal", json=payload).json()
 
-    def check_bank(self, child_id: str, approve: bool, note: str = "") -> dict[str, Any]:
-        return self._request("POST", f"/bank/{child_id}/check", json={"approve": approve, "note": note}).json()
+    def check_bank(self, child_id: str, approve: bool, proposed_at: str, number: str = "",
+                   note: str = "") -> dict[str, Any]:
+        payload = {"approve": approve, "proposed_at": proposed_at, "number": number, "note": note}
+        return self._request("POST", f"/bank/{child_id}/check", json=payload).json()
 
     def reveal_bank(self, child_id: str, reason: str) -> dict[str, Any]:
         return self._request("POST", f"/bank/{child_id}/reveal", json={"reason": reason}).json()
+
+    def get_dashboard(self, year: int, area_code: str = "") -> dict[str, Any]:
+        params: dict[str, Any] = {"year": year, **({"area_code": area_code} if area_code else {})}
+        return self._request("GET", "/dashboard", params=params).json()
+
+    def export_yearly(self, year: int, fmt: str = "xlsx", area_code: str = "") -> bytes:
+        """fmt is xlsx (one row per child) or pdf (counts per area)."""
+        if fmt not in ("xlsx", "pdf"):
+            raise ValueError("fmt is xlsx or pdf")
+        params: dict[str, Any] = {"year": year, **({"area_code": area_code} if area_code else {})}
+        return self._request("GET", f"/exports/yearly.{fmt}", params=params).content

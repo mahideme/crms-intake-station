@@ -34,17 +34,30 @@ def _sql(q, args=()):
         return cur.fetchall() if cur.description else None
 
 
+def _approve(api, child, number, headers):
+    at = api.get(f"/bank/{child}", headers=headers).json()["proposed"]["at"]
+    return api.post(f"/bank/{child}/check", json={"approve": True, "proposed_at": at, "number": number},
+                    headers=headers)
+
+
 def test_maker_checker_and_masking(world):
     api, h = world
     r = api.post("/bank/AAA1/proposal", json={"holder": "Guardian", "number": "0130 0000 00001"}, headers=h["org1"])
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "pending_check" and r.json()["proposed"]["number"] == "****0001"
     assert "0130000000001" not in r.text
-    assert api.post("/bank/AAA1/check", json={"approve": True}, headers=h["org1"]).status_code == 403
-    assert api.post("/bank/AAA1/check", json={"approve": False}, headers=h["org2"]).status_code == 422
-    r = api.post("/bank/AAA1/check", json={"approve": True}, headers=h["org2"])
+    at = r.json()["proposed"]["at"]
+    ok = {"approve": True, "proposed_at": at, "number": "0130000000001"}
+    assert api.post("/bank/AAA1/check", json=ok, headers=h["org1"]).status_code == 403
+    no_note = {"approve": False, "proposed_at": at}
+    assert api.post("/bank/AAA1/check", json=no_note, headers=h["org2"]).status_code == 422
+    wrong = {**ok, "number": "0130000000007"}  # checker reads a different number in the bank book
+    assert api.post("/bank/AAA1/check", json=wrong, headers=h["org2"]).status_code == 422
+    stale = {**ok, "proposed_at": "2020-01-01T00:00:00+00:00"}
+    assert api.post("/bank/AAA1/check", json=stale, headers=h["org2"]).status_code == 409
+    r = api.post("/bank/AAA1/check", json=ok, headers=h["org2"])
     assert r.json()["status"] == "verified" and r.json()["number"] == "****0001" and r.json()["proposed"] is None
-    assert api.post("/bank/AAA1/check", json={"approve": True}, headers=h["org2"]).status_code == 409
+    assert api.post("/bank/AAA1/check", json=ok, headers=h["org2"]).status_code == 409
     # stored only encrypted, decryptable with the key
     enc, plain = _sql("SELECT current_number_enc, current_number FROM bank_accounts WHERE child_id = 'AAA1'")[0]
     assert plain is None and bank_crypto.decrypt(bank_crypto.load_key(KEY), enc) == "0130000000001"
@@ -57,12 +70,13 @@ def test_reject_shared_and_access(world):
     api, h = world
     for child in ("AAA1", "AAA2"):
         api.post(f"/bank/{child}/proposal", json={"holder": "Mother", "number": "01300000000099"}, headers=h["org1"])
-        api.post(f"/bank/{child}/check", json={"approve": True}, headers=h["org2"])
+        assert _approve(api, child, "01300000000099", h["org2"]).status_code == 200
     assert api.get("/bank/AAA1", headers=h["org1"]).json()["shared_with"] == ["AAA2"]
     q = api.get("/bank-queue", params={"area_code": "AAA", "status": "verified"}, headers=h["org1"]).json()
     assert [(x["child_id"], x["shared_by"]) for x in q] == [("AAA1", 1), ("AAA2", 1)]
-    api.post("/bank/AAA2/proposal", json={"holder": "Mother", "number": "01300000000123"}, headers=h["org2"])
-    r = api.post("/bank/AAA2/check", json={"approve": False, "note": "typo"}, headers=h["org1"])
+    p = api.post("/bank/AAA2/proposal", json={"holder": "Mother", "number": "01300000000123"}, headers=h["org2"])
+    r = api.post("/bank/AAA2/check", json={"approve": False, "note": "typo", "proposed_at": p.json()["proposed"]["at"]},
+                 headers=h["org1"])
     assert r.json()["status"] == "change_rejected" and r.json()["number"] == "****0099"
     assert api.post("/bank/AAA1/proposal", json={"holder": "x", "number": "12ab"}, headers=h["org1"]).status_code == 422
     assert api.get("/bank/AAA1", headers=h["emp"]).status_code == 403

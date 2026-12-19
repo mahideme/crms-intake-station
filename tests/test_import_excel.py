@@ -219,3 +219,20 @@ def test_reimport_leaves_a_year_edited_in_the_app_alone(areas):
     again = run("children", path, year=2026)
     assert again.counts["2026 records skipped (changed in the app)"] == 1
     assert query("SELECT father_name FROM annual_records WHERE child_id = 'KIN7'") == [("Corrected",)]
+
+
+def test_reimporting_accounts_leaves_checked_ones_alone(areas, monkeypatch):
+    """A verified number or a waiting change is never overwritten by a later import."""
+    monkeypatch.setenv("CRMS_BANK_KEY", "")
+    path = workbook(areas / "acc.xlsx", {"Sheet1": [ACCOUNT_HEAD, [1, "EMC1", "A", "H", "01300000000001", "B"],
+                                                    [2, "EMC2", "C", "H", "01300000000002", "B"]]})
+    run("accounts", path, create_missing_children=True)
+    with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:
+        conn.execute("UPDATE bank_accounts SET status = 'verified', current_number = NULL, current_last4 = '0009' "
+                     "WHERE child_id = 'EMC1'")
+    changed = workbook(areas / "acc2.xlsx", {"Sheet1": [ACCOUNT_HEAD, [1, "EMC1", "A", "H", "01300000000555", "B"],
+                                                        [2, "EMC2", "C", "H", "01300000000666", "B"]]})
+    report = run("accounts", changed, create_missing_children=True)
+    assert report.counts["accounts skipped (checked or changed in the app)"] == 1
+    assert query("SELECT child_id, current_number, current_last4, status FROM bank_accounts ORDER BY 1") == [
+        ("EMC1", None, "0009", "verified"), ("EMC2", "01300000000666", None, "imported")]
