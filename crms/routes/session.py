@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from crms.config import LOCKOUT_MINUTES, LOCKOUT_THRESHOLD, MIN_FREE_DISK_BYTES, SESSION_MAX_HOURS, STORAGE_ROOT
 from crms.db import SessionRecord, User, utcnow
-from crms.schemas import ChangePasswordRequest, LoginRequest
+from crms.schemas import ChangePasswordRequest, LoginRequest, LoginResponse
 from crms.security import (
     _bearer_token,
     audit,
@@ -46,7 +46,7 @@ def health(db: Session = Depends(get_db)):
     return body
 
 
-@router.post("/session/login")
+@router.post("/session/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     now = utcnow()
     user = db.execute(select(User).where(User.username == payload.username)).scalar_one_or_none()

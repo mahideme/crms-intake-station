@@ -35,3 +35,4 @@ Thumbs.db
 .ruff_cache/
 .pytest_cache/
 logs/
+certs/

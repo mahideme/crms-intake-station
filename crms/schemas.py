@@ -31,6 +31,18 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class LoginResponse(BaseModel):
+    """What the desktop's SessionInfo is built from; tests/test_api_contract.py keeps the two in step."""
+
+    session_token: str
+    user_id: str
+    username: str
+    full_name: str
+    role: str
+    assigned_cluster: Optional[str] = None
+    must_change_password: bool = False
+
+
 class CreateBatchRequest(BaseModel):
     area_code: str
     task_type: TaskType

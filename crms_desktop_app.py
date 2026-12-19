@@ -358,7 +358,9 @@ class CRMSIntakeStationWindow(QMainWindow):
         self.setWindowTitle("CRMS Intake Station — Desktop")
         self.resize(1240, 820)
 
-        self.client = CRMSServiceClient(base_url=os.getenv("CRMS_API_URL", "http://127.0.0.1:8000"))
+        self.client = CRMSServiceClient(
+            base_url=os.getenv("CRMS_API_URL", "http://127.0.0.1:8000"), verify=os.getenv("CRMS_API_CA")
+        )
         self.runner = BackgroundRunner(self)
 
         self.session: Optional[SessionInfo] = None
@@ -1760,7 +1762,7 @@ class CRMSIntakeStationWindow(QMainWindow):
             return
         was_logged_in = self.session is not None
         self.client.close()
-        self.client = CRMSServiceClient(base_url=new_url)
+        self.client = CRMSServiceClient(base_url=new_url, verify=os.getenv("CRMS_API_CA"))
         self.session = None
         self.logout_btn.setEnabled(False)
         if was_logged_in:
