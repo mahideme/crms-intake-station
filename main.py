@@ -1,6 +1,7 @@
 import enum
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -322,14 +323,20 @@ def audit(
     entity_type: str,
     entity_id: str,
     details: str = "",
+    before: Optional[dict] = None,
+    after: Optional[dict] = None,
 ) -> None:
+    """Append an audit entry; details_json is JSON text: {"note", "before", "after"} (audit T2-3)."""
+    payload = {"note": details} if details else {}
+    if before is not None or after is not None:
+        payload.update(before=before, after=after)
     db.add(
         AuditLog(
             actor_user_id=actor_id,
             action=action,
             entity_type=entity_type,
             entity_id=entity_id,
-            details_json=details,
+            details_json=json.dumps(payload, default=str) if payload else None,
         )
     )
 
@@ -702,10 +709,12 @@ def set_user_active(
     target = _load_user(db, user_id)
     if target.user_id == user.user_id and not payload.is_active:
         raise HTTPException(status_code=422, detail="You can't deactivate your own account")
+    was_active = target.is_active
     target.is_active = payload.is_active
     if not payload.is_active:
         _revoke_sessions(db, target.user_id)
-    audit(db, user.user_id, "USER_ACTIVATED" if payload.is_active else "USER_DEACTIVATED", "user", target.user_id)
+    audit(db, user.user_id, "USER_ACTIVATED" if payload.is_active else "USER_DEACTIVATED", "user", target.user_id,
+          before={"is_active": was_active}, after={"is_active": target.is_active})
     db.commit()
     return _user_view(target)
 
@@ -728,6 +737,8 @@ def lookup_child(
     # user's regions can't be probed.
     if not child or not area or not has_region_access(db, user, area.area_code):
         raise HTTPException(status_code=404, detail="Child not found in your regions")
+    audit(db, user.user_id, "CHILD_VIEWED", "child", child.child_id)  # sensitive read (audit T2-3)
+    db.commit()
     return {
         "child_id": child.child_id,
         "area_code": area.area_code,
@@ -988,7 +999,7 @@ def confirm_document(
     if doc.match_status == "confirmed" and not payload.child_id:
         return {"doc_id": doc.doc_id, "child_id": doc.child_id, "match_status": doc.match_status}
 
-    previous_child = doc.child_id
+    previous_child, previous_status = doc.child_id, doc.match_status
     if payload.child_id and payload.child_id != doc.child_id:
         child = db.execute(select(Child).where(Child.child_id == payload.child_id)).scalar_one_or_none()
         if not child:
@@ -1010,7 +1021,8 @@ def confirm_document(
         "DOC_CONFIRMED",
         "document_photo",
         doc.doc_id,
-        f"child={doc.child_id} previous_child={previous_child}",
+        before={"child_id": previous_child, "match_status": previous_status},
+        after={"child_id": doc.child_id, "match_status": doc.match_status},
     )
     db.commit()
     return {"doc_id": doc.doc_id, "child_id": doc.child_id, "match_status": doc.match_status}
@@ -1064,6 +1076,7 @@ def confirm_batch(
         dest = path_inside(batch_org_dir, d.standardized_filename)
         atomic_copy(Path(d.storage_path), dest, d.sha256_hash)
 
+    previous_stage = batch.stage
     batch.stage = "Confirmed"
     batch.issues_acknowledged = payload.acknowledge_issues or not unconfirmed
     batch.confirmed_at = utcnow()
@@ -1074,6 +1087,8 @@ def confirm_batch(
         "batch",
         batch_id,
         f"confirmed_docs={len(confirmed)} left_unconfirmed={len(unconfirmed)}",
+        before={"stage": previous_stage},
+        after={"stage": batch.stage, "issues_acknowledged": batch.issues_acknowledged},
     )
     db.commit()
     return {
@@ -1128,6 +1143,7 @@ def distribute_batch(
             )
         )
 
+    before = {"stage": batch.stage, "assigned_user_id": batch.assigned_user_id}
     batch.stage = "Distributed"
     batch.work_status = "Not Started"
     batch.assigned_user_id = employee.user_id
@@ -1149,7 +1165,9 @@ def distribute_batch(
         "BATCH_DISTRIBUTED",
         "batch",
         batch_id,
-        f"employee={employee.user_id}",
+        f"children={len(ordered_children)}",
+        before=before,
+        after={"stage": batch.stage, "assigned_user_id": batch.assigned_user_id},
     )
     db.commit()
     return {
@@ -1241,6 +1259,7 @@ def finish_child(
     if item.work_state != "Pending":
         raise HTTPException(status_code=409, detail="Child item has already been processed; refresh queue")
 
+    previous_state = item.work_state
     outcome = payload.outcome.lower()
     if outcome == "done":
         item.work_state = "Done"
@@ -1261,6 +1280,8 @@ def finish_child(
         "batch_child",
         item.batch_child_id,
         f"child={item.child_id}",
+        before={"work_state": previous_state},
+        after={"work_state": item.work_state, "failure_reason": item.failure_reason},
     )
     db.commit()
     return {"batch_child_id": item.batch_child_id, "work_state": item.work_state}
