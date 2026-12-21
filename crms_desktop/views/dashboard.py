@@ -23,6 +23,14 @@ from PySide6.QtWidgets import (
 
 from crms_desktop.scan import CATEGORIES
 
+STATE_LABELS = {
+    "imported": "Not started",
+    "documents_received": "Photos received",
+    "verified": "Verified",
+    "failed": "Needs new photo",
+    "no record": "No record this year",
+}
+
 
 class DashboardView:
     """Mixed into CRMSIntakeStationWindow; uses its widgets and client."""
@@ -31,7 +39,7 @@ class DashboardView:
         page = QWidget()
         layout = QVBoxLayout(page)
 
-        kpi_group = QGroupBox("Current Batch && Database Status")
+        kpi_group = QGroupBox("Today's work && server")
         grid = QGridLayout(kpi_group)
 
         self.kpi_batch_label = QLabel("Active Batch: None")
@@ -104,7 +112,7 @@ class DashboardView:
 
     def _on_dashboard(self, data: dict) -> None:
         states = sorted(data["totals"]["years"])
-        head = ["Region", "Area", "Children", *states]
+        head = ["Region", "Area", "Children", *[STATE_LABELS.get(s, s) for s in states]]
         rows = [[r["macro_region"], a["area_code"], a["children"], *[a["years"].get(s, 0) for s in states]]
                 for r in data["regions"] for a in r["areas"]]
         rows.append(["All", "", data["totals"]["children"], *[data["totals"]["years"].get(s, 0) for s in states]])

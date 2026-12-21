@@ -45,7 +45,9 @@ def test_upload_only_confirmed_new_pairs_and_confirms_each_doc():
     done, problems = intake_sync.upload_pairs(c, "b1", pairs, items)
     assert (done, problems) == (1, [])
     assert [u[:2] for u in c.uploads] == [("ABY0001_2.jpg", "photo_verification"), ("ABY0001_3.jpg", "child_photo")]
-    assert c.uploads[0][2] == "b1:h2:photo_verification"  # stable key: a retry can't duplicate
+    # stable key, so a retry cannot duplicate; hashed so it fits the server column (100 characters)
+    assert c.uploads[0][2] == intake_sync.upload_key("b1", "h2", "photo_verification")
+    assert len(c.uploads[0][2]) == 64
     assert c.confirms == [("d1", "ABY0001"), ("d2", "ABY0001")]
     assert pairs[0].uploaded and not pairs[1].uploaded
     assert intake_sync.upload_pairs(c, "b1", pairs, items) == (0, [])  # nothing uploaded twice
@@ -57,3 +59,11 @@ def test_unmatched_pair_is_reported_and_others_continue():
     done, problems = intake_sync.upload_pairs(FakeClient(unmatched={"ABY0001"}), "b1", pairs, items)
     assert done == 1 and problems[0].startswith("ABY0001:")
     assert not pairs[0].uploaded and pairs[1].uploaded
+
+
+def test_file_name_already_starting_with_child_id_is_not_prefixed_twice():
+    client = FakeClient()
+    items = {f"i{i}": _item(i) for i in range(4)}
+    items["i2"].filename = "ABY0001_code.jpg"
+    intake_sync.upload_pairs(client, "b1", [_pair(1)], items)
+    assert [u[0] for u in client.uploads] == ["ABY0001_code.jpg", "ABY0001_3.jpg"]

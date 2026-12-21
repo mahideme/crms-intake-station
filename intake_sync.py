@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -83,6 +84,11 @@ def load_draft(path: Path, item_cls: type, pair_cls: type) -> Optional[dict[str,
     }
 
 
+def upload_key(batch_id: str, file_id: str, doc_type: str) -> str:
+    """Same file, batch and type give the same key; 64 characters, so it fits the server's 100."""
+    return hashlib.sha256(f"{batch_id}:{file_id}:{doc_type}".encode()).hexdigest()
+
+
 def upload_pairs(
     client, batch_id: str, pairs: list, items_by_id: dict, progress: Callable[[str], None] = lambda _: None
 ) -> tuple[int, list[str]]:
@@ -105,8 +111,9 @@ def upload_pairs(
                     batch_id,
                     item.source_path,
                     doc_type,
-                    idempotency_key=f"{batch_id}:{item.sha256 or item.item_id}:{doc_type}",
-                    filename=f"{rec.child_id}_{item.filename}",
+                    idempotency_key=upload_key(batch_id, item.sha256 or item.item_id, doc_type),
+                    filename=item.filename if item.filename.upper().startswith(f"{rec.child_id}_")
+                    else f"{rec.child_id}_{item.filename}",
                 )
                 if resp.get("match_status") == "unmatched" or not resp.get("doc_id"):
                     raise ValueError("the server couldn't link the file to this Child ID")
@@ -115,5 +122,7 @@ def upload_pairs(
             rec.uploaded = True
             done += 1
         except Exception as exc:  # noqa: BLE001 - one bad pair must not stop the rest
-            problems.append(f"{rec.child_id}: {exc}")
+            from crms_desktop.messages import friendly_error
+
+            problems.append(f"{rec.child_id}: {friendly_error(exc)[0].splitlines()[0]}")
     return done, problems

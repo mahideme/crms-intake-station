@@ -145,6 +145,7 @@ class UsersView:
                       "yes" if u["is_active"] else "no", "yes" if u["must_change_password"] else ""]
             for col, v in enumerate(values):
                 self.users_table.setItem(r, col, QTableWidgetItem(str(v)))
+        self.users_table.resizeColumnsToContents()
         self.users_table.clearSelection()
         self._on_user_selected()
         self.statusBar().showMessage(f"{len(users)} users")

@@ -30,6 +30,17 @@ PLAIN = {
     "Unsupported file type": "This kind of file can't be used. Use JPG, PNG, TIFF or PDF.",
     "File exceeds size limit": "This file is too big (25 MB at most).",
     "Current password is wrong": "The current password is wrong.",
+    "Insufficient role permission": "Your account can't do this. Ask your admin if you need it.",
+    "This file is not a readable image": "This file is damaged or is not a photo. Check it and scan it again.",
+    "Internal server error": "Something went wrong on the CRMS server.",
+}
+
+# Pydantic's field errors, in staff words.
+FIELD_PLAIN = {
+    "string_pattern_mismatch": "is not in the right format",
+    "missing": "is required",
+    "string_too_short": "is too short",
+    "string_too_long": "is too long",
 }
 
 SIGNED_OUT = {401}
@@ -44,7 +55,8 @@ def _detail_text(detail: Any) -> str:
         for item in detail:
             if isinstance(item, dict):
                 field = " ".join(str(p) for p in item.get("loc", [])[1:]) or "a field"
-                lines.append(f"{field.replace('_', ' ')}: {item.get('msg', 'not valid')}")
+                msg = FIELD_PLAIN.get(item.get("type", ""), item.get("msg", "not valid"))
+                lines.append(f"{field.replace('_', ' ')}: {msg}")
             else:
                 lines.append(str(item))
         return "Please check what you typed:\n" + "\n".join(lines)
