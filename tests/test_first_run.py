@@ -95,3 +95,15 @@ def test_ensure_server_starts_it_only_when_not_running(monkeypatch):
     answers[:] = [True]
     first_run.ensure_server(lines.append)
     assert started == [1]
+
+
+def test_main_pc_that_serves_the_network_uses_https_to_itself(tmp_path):
+    s = first_run.HostSettings(pg_password="x", data_folder=str(tmp_path / "data"), admin_username="a",
+                               admin_full_name="A", admin_password="p" * 12, bank_key="k")
+    assert "CRMS_API_URL=http://127.0.0.1:8000" in first_run.host_env_text(s, tmp_path)
+    (tmp_path / "certs").mkdir()
+    (tmp_path / "certs" / "crms.crt").write_text("c")
+    (tmp_path / "certs" / "crms.key").write_text("k")
+    text = first_run.host_env_text(s, tmp_path)
+    assert "CRMS_API_URL=https://127.0.0.1:8000" in text
+    assert f"CRMS_API_CA={tmp_path / 'certs' / 'crms.crt'}" in text

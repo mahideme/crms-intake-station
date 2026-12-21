@@ -1,6 +1,9 @@
 """Start the CRMS desktop app: setup the first time, then the sign-in window, then the main window."""
 
 import sys
+import traceback
+from datetime import datetime
+from pathlib import Path
 
 from dotenv import load_dotenv
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -11,7 +14,23 @@ load_dotenv(ENV_PATH)
 
 from crms_desktop.window import CRMSIntakeStationWindow  # noqa: E402
 
+CRASH_LOG = Path(__file__).resolve().parent / "logs" / "desktop-errors.log"
+
+
+def report_crash(kind, value, tb) -> None:
+    """The icon starts pythonw.exe, which has no window for errors: keep them in a file and tell the user."""
+    try:
+        CRASH_LOG.parent.mkdir(exist_ok=True)
+        with CRASH_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"--- {datetime.now():%Y-%m-%d %H:%M:%S}\n{''.join(traceback.format_exception(kind, value, tb))}")
+        QMessageBox.critical(None, "CRMS", "Something went wrong in CRMS. Your admin can find the details in\n"
+                             f"{CRASH_LOG}")
+    except Exception:  # noqa: BLE001 - never fail while reporting a failure
+        pass
+
+
 if __name__ == "__main__":
+    sys.excepthook = report_crash
     app = QApplication(sys.argv)
     if needs_setup() or "--setup" in sys.argv:
         from crms_desktop.setup_wizard import SetupWizard

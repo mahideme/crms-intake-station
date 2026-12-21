@@ -15,7 +15,7 @@ if not "%HOST%"=="127.0.0.1" (
 )
 :loop
 echo %DATE% %TIME% starting API on %HOST%:8000 %TLS% >> logs\api.log
-".venv\Scripts\python.exe" -m uvicorn main:app --host %HOST% --port 8000 %TLS% >> logs\api.log 2>&1
+".venv\Scripts\python.exe" -m uvicorn main:app --host %HOST% --port 8000 --no-access-log %TLS% >> logs\api.log 2>&1
 echo %DATE% %TIME% API exited with code %ERRORLEVEL%, restarting in 10 s >> logs\api.log
 ping -n 11 127.0.0.1 > nul
 goto loop

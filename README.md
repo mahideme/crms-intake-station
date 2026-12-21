@@ -10,7 +10,10 @@ client (`crms_desktop_app.py`, code in `crms_desktop/`, one module per screen) t
    unzip it) and double-click **Install CRMS.cmd**. It asks for administrator rights, installs Python 3.12
    if missing (winget), makes `.venv`, adds a **CRMS** icon to the desktop and Start menu, and asks whether
    this is the main CRMS computer. If yes, it registers the `CRMS API` task (runs `scripts\run_api.cmd`
-   as SYSTEM at every boot) and starts it. Run it again after an update; it restarts the server.
+   as SYSTEM at every boot) and starts it. It then asks whether other office computers will use CRMS; if yes
+   it makes `certs\crms.crt`/`crms.key` for this PC's name and IP addresses, serves HTTPS on the network
+   (private networks only, firewall rule `CRMS API`) and shows the address and certificate to give the
+   other PCs. Library versions come from `constraints.txt`. Run it again after an update; it restarts the server.
 3. Open CRMS from the icon. When there is no `.env` yet, a setup wizard opens instead of the sign-in window:
 
 - **Main CRMS computer**: asks for the `postgres` password (used once, not saved), the data folder and the
@@ -117,7 +120,8 @@ and `/health` answers again within about 10 seconds.
    `git rev-parse --short HEAD`.
 2. Stop the API: `scripts\stop_api.cmd` (it must say "CRMS API stopped").
    Windows locks files in use, so nothing is updated while it runs.
-3. `git switch main`, `git pull`, then `.venv\Scripts\pip install -r requirements.txt`.
+3. `git switch main`, `git pull`, then `.venv\Scripts\pip install -r requirements.txt -c constraints.txt`
+   (or run **Install CRMS.cmd** again, which does this).
 4. First time past migration 0004 only: check the live data fits the new rules.
    `SELECT data_status, count(*) FROM annual_records GROUP BY 1;` should show
    only `imported`, `documents_received`, `verified`, `failed` or empty, and

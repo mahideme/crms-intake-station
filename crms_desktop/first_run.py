@@ -22,6 +22,17 @@ APP_ROOT = Path(__file__).resolve().parent.parent
 ENV_PATH = APP_ROOT / ".env"
 DB_NAME_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 LOCAL_API_URL = "http://127.0.0.1:8000"
+CERT_PATH = APP_ROOT / "certs" / "crms.crt"
+KEY_PATH = APP_ROOT / "certs" / "crms.key"
+
+
+def serves_network(app_root: Path = APP_ROOT) -> bool:
+    """The installer made a certificate: the server listens on the office network, HTTPS only."""
+    return (app_root / "certs" / "crms.crt").exists() and (app_root / "certs" / "crms.key").exists()
+
+
+def local_api_url(app_root: Path = APP_ROOT) -> str:
+    return "https://127.0.0.1:8000" if serves_network(app_root) else LOCAL_API_URL
 
 
 def needs_setup(env_path: Path = ENV_PATH) -> bool:
@@ -112,12 +123,15 @@ def create_app_login(s: HostSettings) -> None:
         conn.execute(sql.SQL("ALTER ROLE crms_app PASSWORD {}").format(sql.Literal(s.app_password)))
 
 
-def host_env_text(s: HostSettings) -> str:
+def host_env_text(s: HostSettings, app_root: Path = APP_ROOT) -> str:
+    # With a certificate the server answers HTTPS only, also to this PC: trust our own certificate.
+    ca = f"CRMS_API_CA={app_root / 'certs' / 'crms.crt'}\n" if serves_network(app_root) else ""
     return (
         "# Written by the CRMS setup wizard. Keep this file private: it holds passwords and the bank key.\n"
         f"DATABASE_URL={s.app_url}\n"
         f"CRMS_STORAGE_ROOT={s.data_folder}\n"
-        f"CRMS_API_URL={LOCAL_API_URL}\n"
+        f"CRMS_API_URL={local_api_url(app_root)}\n"
+        f"{ca}"
         f"CRMS_BANK_KEY={s.bank_key}\n"
     )
 
@@ -189,16 +203,20 @@ def set_up_main_pc(s: HostSettings, report: Callable[[str], None]) -> None:
     report("Done.")
 
 
-def server_answers(seconds: float, url: str = LOCAL_API_URL) -> bool:
+def server_answers(seconds: float, url: str = "") -> bool:
     """True once the API on this PC answers /health (the installer's task picks up a new .env within 10 s)."""
     import time
 
     import httpx
 
+    url = url or local_api_url()
+    import ssl
+
+    verify = ssl.create_default_context(cafile=str(CERT_PATH)) if url.startswith("https://") else True
     deadline = time.monotonic() + seconds
     while True:
         try:
-            if httpx.get(f"{url}/health", timeout=3).status_code == 200:
+            if httpx.get(f"{url}/health", timeout=3, verify=verify).status_code == 200:
                 return True
         except httpx.HTTPError:
             pass
@@ -232,5 +250,7 @@ def start_local_server() -> None:
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
     with open(logs / "api.log", "ab") as log:
-        subprocess.Popen([str(python), "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000"],
+        net = ["--host", "0.0.0.0", "--ssl-certfile", str(CERT_PATH), "--ssl-keyfile", str(KEY_PATH)] \
+            if serves_network() else ["--host", "127.0.0.1"]
+        subprocess.Popen([str(python), "-m", "uvicorn", "main:app", *net, "--port", "8000", "--no-access-log"],
                          cwd=APP_ROOT, stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
