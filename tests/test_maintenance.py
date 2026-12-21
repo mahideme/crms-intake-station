@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from maintenance import database_is_current
 
 import crms.routes.session
 import main
@@ -54,3 +55,10 @@ def test_dashboard_backup_line_warns_when_old_or_missing():
     text, warn = backup_text({"set_up": True, "ok": False, "message": "The backup failed.",
                               "last_ok": (now - timedelta(days=3)).isoformat()}, now)
     assert warn and text.startswith("Last good backup: 3 days ago.")
+
+
+def test_database_built_before_alembic_counts_as_not_current(fresh_db):
+    assert database_is_current(TEST_DB_URL) is True
+    with psycopg.connect(libpq_url(TEST_DB_URL), autocommit=True) as conn:
+        conn.execute("DROP TABLE alembic_version")
+    assert database_is_current(TEST_DB_URL) is False  # asks for the password and upgrades, no crash

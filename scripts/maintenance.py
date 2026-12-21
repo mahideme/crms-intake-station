@@ -71,6 +71,8 @@ def database_is_current(app_url: str) -> bool:
 
     head = ScriptDirectory.from_config(Config(str(APP_ROOT / "alembic.ini"))).get_current_head()
     with psycopg.connect(first_run._libpq(app_url), connect_timeout=5) as conn:
+        if conn.execute("SELECT to_regclass('public.alembic_version')").fetchone()[0] is None:
+            return False  # built before Alembic: the upgrade adopts it
         row = conn.execute("SELECT version_num FROM alembic_version").fetchone()
     return bool(row) and row[0] == head
 
