@@ -13,6 +13,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 
 log = logging.getLogger("crms")
 _SAFE_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -46,8 +47,9 @@ async def request_log(request: Request, call_next):
     try:
         response = await call_next(request)
     except Exception:
+        # Answer here, so the 500 still carries X-Request-ID for the person reporting it.
         log.exception("unhandled error", extra={"fields": fields})
-        raise
+        response = JSONResponse({"detail": "Internal server error"}, status_code=500)
     fields.update(status=response.status_code, ms=round((time.perf_counter() - start) * 1000, 1))
     log.info("request", extra={"fields": fields})
     response.headers["X-Request-ID"] = request_id

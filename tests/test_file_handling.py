@@ -48,14 +48,49 @@ def test_failed_upload_leaves_no_orphan_file(world, monkeypatch):
         raise RuntimeError("database went away")
 
     monkeypatch.setattr(crms.routes.batches, "audit", broken_audit)
-    with pytest.raises(RuntimeError):
-        world["client"].post(
-            f"/batches/{world['batch']}/documents",
-            headers=world["h"],
-            data={"doc_type": "photo_verification"},
-            files={"file": ("ABY0001.png", _png(), "image/png")},
-        )
+    r = world["client"].post(
+        f"/batches/{world['batch']}/documents",
+        headers=world["h"],
+        data={"doc_type": "photo_verification"},
+        files={"file": ("ABY0001.png", _png(), "image/png")},
+    )
+    assert r.status_code == 500 and r.headers.get("X-Request-ID")  # the staff member can quote the ID
     assert _files(main.ORIGINALS_DIR) | _files(main.STAGING_DIR) == before
+
+
+def test_file_that_is_not_an_image_is_refused_not_a_crash(world):
+    before = _files(main.ORIGINALS_DIR) | _files(main.STAGING_DIR)
+    r = world["client"].post(
+        f"/batches/{world['batch']}/documents",
+        headers=world["h"],
+        data={"doc_type": "photo_verification"},
+        files={"file": ("ABY0001.jpg", b"not an image", "image/jpeg")},
+    )
+    assert r.status_code == 422, r.text
+    assert _files(main.ORIGINALS_DIR) | _files(main.STAGING_DIR) == before
+
+
+def _send_with_key(world, key):
+    return world["client"].post(
+        f"/batches/{world['batch']}/documents",
+        headers={**world["h"], "Idempotency-Key": key},
+        data={"doc_type": "photo_verification"},
+        files={"file": ("ABY0001.png", _png(), "image/png")},
+    )
+
+
+def test_desktop_idempotency_key_fits_and_replays(world):
+    """The desktop app's key used to be ~120 characters and every upload from the app was a 500."""
+    import intake_sync
+
+    key = intake_sync.upload_key(world["batch"], "a" * 64, "photo_verification")
+    first, again = _send_with_key(world, key), _send_with_key(world, key)
+    assert first.status_code == 200, first.text
+    assert again.json()["status"] == "idempotent_replay" and again.json()["doc_id"] == first.json()["doc_id"]
+
+
+def test_too_long_idempotency_key_is_refused_not_a_crash(world):
+    assert _send_with_key(world, "k" * 101).status_code == 422
 
 
 def test_successful_upload_keeps_one_original(world):
