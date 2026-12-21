@@ -166,6 +166,16 @@ class VerificationView:
         item = self.verify_list.currentItem()
         return item.data(Qt.UserRole) if item else None
 
+    def _verify_set_role(self, role: str) -> None:
+        """Employees may only send a new photo for a failed child-year; the comparison is for organizers."""
+        self._verify_upload_only = role == "employee"
+        if self._verify_upload_only:
+            self.verify_state_combo.setCurrentIndex(self.verify_state_combo.findData("failed"))
+        self.verify_state_combo.setEnabled(not self._verify_upload_only)
+        for b in self.verify_outcome_buttons:
+            b.setVisible(not self._verify_upload_only)
+        self.verify_note_edit.setVisible(not self._verify_upload_only)
+
     def on_load_verification_queue(self) -> None:
         area = self.verify_area_edit.text().strip().upper()
         if not area:
@@ -204,6 +214,10 @@ class VerificationView:
         if item is None:
             return
         child_id, year = item.data(Qt.UserRole)
+        if getattr(self, "_verify_upload_only", False):
+            self.verify_mode_label.setText(f"{child_id} {year}: needs a new photo. Press Upload new photo.")
+            self.verify_reupload_btn.setEnabled(True)
+            return
 
         def load():
             comp = self.client.get_comparison(child_id, year)

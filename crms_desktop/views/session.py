@@ -75,13 +75,16 @@ class SessionView:
                 btn.setEnabled(False)
                 btn.setToolTip("Organizers and admins only")
         default_area = info.assigned_cluster or self.default_area_edit.text().strip().upper()
-        for edit in (self.import_area_edit, self.verify_area_edit, self.bank_area_edit, self.dup_area_edit):
+        for edit in (self.import_area_edit, self.verify_area_edit, self.bank_area_edit, self.dup_area_edit,
+                     self.batches_area_edit):
             if default_area and not edit.text().strip():
                 edit.setText(default_area)
         area = f" · Area {info.assigned_cluster}" if info.assigned_cluster else ""
         self.session_label.setText(f"Signed in as {info.full_name} · {ROLE_NAMES.get(info.role, info.role)}{area}")
         self.activity_log.append(f"Signed in as {info.username} ({info.role}{area}).")
+        self._verify_set_role(info.role)
         self.on_check_health()
+        self.switch_section(self.HOME_SECTION.get(info.role, "Dashboard"))
 
     @staticmethod
     def employee_reports_blocked(role: str) -> bool:

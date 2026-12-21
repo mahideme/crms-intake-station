@@ -24,6 +24,7 @@ import intake_sync
 from api_worker import BackgroundRunner
 from crms_desktop.messages import friendly_error, is_signed_out
 from crms_desktop.views.bank import BankView
+from crms_desktop.views.batches import BatchesView
 from crms_desktop.views.classification import ClassificationView
 from crms_desktop.views.dashboard import DashboardView
 from crms_desktop.views.duplicates import DuplicatesView
@@ -36,13 +37,16 @@ from intake_sync import IntakeItem, PairedChildRecord
 
 
 class CRMSIntakeStationWindow(
-    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, BankView, DuplicatesView, UsersView,
+    DashboardView, ClassificationView, PairingView, BatchesView, SessionView, VerificationView, BankView,
+    DuplicatesView, UsersView,
     QMainWindow
 ):
     NAV_SECTIONS = [
+        "My work",
         "Dashboard",
         "Classification",
         "Pair & Assign ID",
+        "Batches",
         "Failed Intake",
         "Verify Photos",
         "Bank Check",
@@ -230,11 +234,13 @@ class CRMSIntakeStationWindow(
 
     # Screens each role can use; the server refuses the rest, so showing them only invites errors.
     ROLE_SECTIONS = {
-        "organizer": {"Dashboard", "Classification", "Pair & Assign ID", "Failed Intake", "Verify Photos",
-                      "Bank Check", "Duplicates", "Settings"},
-        "admin": {"Dashboard", "Verify Photos", "Bank Check", "Duplicates", "Users", "Settings"},
-        "employee": {"Dashboard", "Verify Photos", "Settings"},
+        "organizer": {"Dashboard", "Classification", "Pair & Assign ID", "Batches", "Failed Intake",
+                      "Verify Photos", "Bank Check", "Duplicates", "Settings"},
+        "admin": {"Dashboard", "Batches", "Verify Photos", "Bank Check", "Duplicates", "Users", "Settings"},
+        "employee": {"My work", "Verify Photos", "Settings"},
     }
+    # The screen each role starts on.
+    HOME_SECTION = {"organizer": "Classification", "admin": "Dashboard", "employee": "My work"}
 
     def _show_sections_for_role(self, role: Optional[str]) -> None:
         allowed = self.ROLE_SECTIONS.get(role or "", {"Dashboard", "Settings"})
@@ -245,6 +251,8 @@ class CRMSIntakeStationWindow(
         self.pages["Dashboard"] = self._build_dashboard_page()
         self.pages["Classification"] = self._build_classification_page()
         self.pages["Pair & Assign ID"] = self._build_pair_assign_page()
+        self.pages["Batches"] = self._build_batches_page()
+        self.pages["My work"] = self._build_my_work_page()
         self.pages["Failed Intake"] = self._build_failed_intake_page()
         self.pages["Verify Photos"] = self._build_verification_page()
         self.pages["Bank Check"] = self._build_bank_page()
@@ -284,6 +292,10 @@ class CRMSIntakeStationWindow(
                 self._refresh_pair_ui()
         if section_name == "Users":
             self.on_load_users()
+        if section_name == "Batches" and self.session is not None and self.batches_area_edit.text().strip():
+            self.on_load_batches()
+        if section_name == "My work" and self.session is not None:
+            self.on_load_my_batches()
         self._refresh_counters()
         self.statusBar().showMessage(f"Section: {section_name}")
 

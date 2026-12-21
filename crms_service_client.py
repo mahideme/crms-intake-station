@@ -296,3 +296,17 @@ class CRMSServiceClient:
 
     def set_area_active(self, area_code: str, is_active: bool) -> dict[str, Any]:
         return self._request("POST", f"/admin/areas/{area_code}/active", json={"is_active": is_active}).json()
+
+    # --- Batch lists (organizer, admin) and an employee's own batches ---
+
+    def list_batches(self, area_code: str, year: Optional[int] = None) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"area_code": area_code}
+        if year is not None:
+            params["year"] = year
+        return self._request("GET", "/batches", params=params).json()
+
+    def area_employees(self, area_code: str) -> list[dict[str, Any]]:
+        return self._request("GET", "/area-employees", params={"area_code": area_code}).json()
+
+    def my_batches(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/employee/batches").json()
