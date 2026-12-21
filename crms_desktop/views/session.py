@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -32,8 +33,9 @@ class SessionView:
         form = QFormLayout(form_box)
 
         self.api_url_edit = QLineEdit(os.getenv("CRMS_API_URL", "http://127.0.0.1:8000"))
-        self.storage_root_edit = QLineEdit(r"C:\CRMS_Data")
-        self.default_area_edit = QLineEdit()
+        self._prefs = QSettings("CRMS", "Desktop")
+        self.storage_root_edit = QLineEdit(str(self._prefs.value("data_folder", r"C:\CRMS_Data")))
+        self.default_area_edit = QLineEdit(str(self._prefs.value("default_area", "")))
         self.default_area_edit.setPlaceholderText("Area code, e.g. ABY")
         self.apply_settings_btn = QPushButton("Save server address")
 
@@ -46,6 +48,10 @@ class SessionView:
         layout.addStretch(1)
 
         self.apply_settings_btn.clicked.connect(self.on_apply_settings)
+        self.storage_root_edit.editingFinished.connect(
+            lambda: self._prefs.setValue("data_folder", self.storage_root_edit.text().strip()))
+        self.default_area_edit.editingFinished.connect(
+            lambda: self._prefs.setValue("default_area", self.default_area_edit.text().strip().upper()))
         return page
 
     def ask_sign_in(self, notice: str = "") -> bool:
@@ -63,11 +69,23 @@ class SessionView:
         self.session = info
         self.logout_btn.setEnabled(True)
         self._set_workspace_enabled(True)
-        self.nav_buttons["Users"].setVisible(info.role == "admin")
+        self._show_sections_for_role(info.role)
+        if self.employee_reports_blocked(info.role):
+            for btn in (self.refresh_dashboard_btn, self.export_report_btn, self.export_pdf_btn):
+                btn.setEnabled(False)
+                btn.setToolTip("Organizers and admins only")
+        default_area = info.assigned_cluster or self.default_area_edit.text().strip().upper()
+        for edit in (self.import_area_edit, self.verify_area_edit, self.bank_area_edit, self.dup_area_edit):
+            if default_area and not edit.text().strip():
+                edit.setText(default_area)
         area = f" · Area {info.assigned_cluster}" if info.assigned_cluster else ""
         self.session_label.setText(f"Signed in as {info.full_name} · {ROLE_NAMES.get(info.role, info.role)}{area}")
         self.activity_log.append(f"Signed in as {info.username} ({info.role}{area}).")
         self.on_check_health()
+
+    @staticmethod
+    def employee_reports_blocked(role: str) -> bool:
+        return role == "employee"
 
     def on_logout(self) -> None:
         self.logout_btn.setEnabled(False)
@@ -92,8 +110,11 @@ class SessionView:
         self.session = None
         self.logout_btn.setEnabled(False)
         self._set_workspace_enabled(False)
-        self.nav_buttons["Users"].setVisible(False)
-        if self.pages["Users"].isVisible():
+        self._show_sections_for_role(None)
+        for btn in (self.refresh_dashboard_btn, self.export_report_btn, self.export_pdf_btn):
+            btn.setEnabled(True)
+            btn.setToolTip("")
+        if not self.pages["Dashboard"].isVisible():
             self.switch_section("Dashboard")
         self.users_table.setRowCount(0)
         self._users = []

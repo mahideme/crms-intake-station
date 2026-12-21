@@ -23,9 +23,11 @@ from PySide6.QtWidgets import (
 )
 
 from ai_assistant import AIClassificationResult, classify_item_4_tasks
-from crms_desktop.scan import CATEGORIES, IMAGE_EXTS, _scan_and_prepare_folder
+from crms_desktop.scan import CATEGORIES, _scan_and_prepare_folder
 from crms_service_client import CRMSApiError
 from intake_sync import IntakeItem
+
+MANUAL_FLAG_REASON = "Flagged manually during classification"
 
 
 class ClassificationView:
@@ -134,17 +136,16 @@ class ClassificationView:
         return page
 
     def on_import_folder(self) -> None:
+        area = self.import_area_edit.text().strip().upper()
+        if not area:
+            QMessageBox.warning(self, "Area Required", "Enter the area code for this folder before importing.")
+            return
         folder = QFileDialog.getExistingDirectory(
             self,
             "Select Incoming Photographs / Documents Folder",
             str(self._storage_root()),
         )
         if not folder:
-            return
-
-        area = self.import_area_edit.text().strip().upper()
-        if not area:
-            QMessageBox.warning(self, "Area Required", "Enter the area code for this folder before importing.")
             return
         year = int(self.active_year_spin.value())
         source_type = self.import_source_combo.currentText()
@@ -226,7 +227,7 @@ class ClassificationView:
         for item in self.intake_items:
             if item.item_id in ids:
                 item.status = "failed"
-                item.reason = "Flagged manually during classification"
+                item.reason = MANUAL_FLAG_REASON
                 self.failed_items.append(item)
                 moved += 1
             else:
@@ -245,7 +246,8 @@ class ClassificationView:
         still_failed: list[IntakeItem] = []
         restored = 0
         for item in self.failed_items:
-            if item.item_id in ids and item.ext in IMAGE_EXTS and item.size_bytes > 0:
+            # Only items someone flagged by hand: a file the scan found damaged stays damaged.
+            if item.item_id in ids and item.reason == MANUAL_FLAG_REASON:
                 item.status = "ready"
                 item.reason = ""
                 item.category = "Unclassified"
@@ -257,7 +259,9 @@ class ClassificationView:
         self._rebuild_thumb_grid()
         self._rebuild_failed_list()
         self._refresh_counters()
-        self.statusBar().showMessage(f"Returned {restored} valid item(s) to Unclassified queue")
+        kept = len(ids) - restored
+        note = f"; {kept} damaged file(s) stay here (scan them again)" if kept else ""
+        self.statusBar().showMessage(f"Returned {restored} item(s) to the Unclassified queue{note}")
 
     def on_run_ai_classification(self) -> None:
         targets = self.thumb_grid.selectedItems()

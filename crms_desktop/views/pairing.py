@@ -433,15 +433,19 @@ class PairingView:
             return
         code_item = self._find_item(rec.code_item_id)
         portrait_item = self._find_item(rec.portrait_item_id)
+        prefix = rec.area_prefix.upper()
         for cand in (code_item, portrait_item):
             if cand:
-                m = re.search(r"(\d+)", Path(cand.filename).stem)
+                # Only "<AREA><digits>..." names: digits in a camera name (IMG_0001) are not a child ID.
+                m = re.match(rf"{re.escape(prefix)}[ _-]?(\d+)", Path(cand.filename).stem.upper()) if prefix else None
                 if m:
                     digits = str(int(m.group(1)))
                     self.child_digits_edit.setText(digits)
                     self.statusBar().showMessage(f"Extracted digits '{digits}' from {cand.filename}")
                     return
-        QMessageBox.information(self, "No Digits Found", "No digits were found in the assigned filenames.")
+        QMessageBox.information(self, "No Child ID in the file names",
+                                f"Neither file name starts with the area code {prefix or '(none)'} and a number. "
+                                "Read the number on the code card and type it.")
 
     def on_swap_slots(self) -> None:
         rec = self._current_pair()

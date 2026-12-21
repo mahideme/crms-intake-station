@@ -82,6 +82,8 @@ class CRMSServiceClient:
                 detail: Any = resp.json()
             except ValueError:
                 detail = resp.text
+            if isinstance(detail, dict) and "detail" in detail:
+                detail = detail["detail"]  # FastAPI wraps every error as {"detail": ...}
             raise CRMSApiError(resp.status_code, detail, resp.headers.get("X-Request-ID", ""))
         return resp
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import (
     select,
 )
@@ -112,10 +112,14 @@ async def upload_document(
     if batch.stage != "Draft":
         raise HTTPException(status_code=422, detail="Documents can only be uploaded to a Draft batch")
 
+    if idempotency_key and len(idempotency_key) > 100:
+        raise HTTPException(status_code=422, detail="Idempotency-Key is longer than 100 characters")
     if idempotency_key:
         existing = db.execute(
             select(DocumentPhoto).where(DocumentPhoto.idempotency_key == idempotency_key)
         ).scalar_one_or_none()
+        if existing and existing.batch_id != batch.batch_id:
+            raise HTTPException(status_code=409, detail="This Idempotency-Key was already used for another batch")
         if existing:
             return {
                 "doc_id": existing.doc_id,
@@ -144,8 +148,11 @@ async def upload_document(
             os.fsync(out.fileno())
 
         if ext != ".pdf":
-            with Image.open(staged_file) as im:
-                im.verify()
+            try:
+                with Image.open(staged_file) as im:
+                    im.verify()
+            except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+                raise HTTPException(status_code=422, detail="This file is not a readable image") from exc
 
         sha_hex = hasher.hexdigest()
         proposed_child_id = propose_child_from_filename(db, file.filename or "", batch.area_code)

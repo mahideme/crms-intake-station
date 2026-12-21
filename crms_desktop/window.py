@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -43,7 +43,6 @@ class CRMSIntakeStationWindow(
         "Dashboard",
         "Classification",
         "Pair & Assign ID",
-        "Review & Process",
         "Failed Intake",
         "Verify Photos",
         "Bank Check",
@@ -198,7 +197,7 @@ class CRMSIntakeStationWindow(
         self.session_label.setStyleSheet("font-weight: bold;")
         self.active_year_spin = QSpinBox()
         self.active_year_spin.setRange(2000, 2050)
-        self.active_year_spin.setValue(2027)
+        self.active_year_spin.setValue(date.today().year)
         self.active_year_spin.setMaximumWidth(90)
         self.logout_btn = QPushButton("Sign out")
         self.logout_btn.setEnabled(False)
@@ -226,18 +225,26 @@ class CRMSIntakeStationWindow(
             layout.addWidget(btn)
 
         layout.addStretch(1)
-        self.nav_buttons["Users"].setVisible(False)  # shown after an admin signs in
+        self._show_sections_for_role(None)
         return rail
+
+    # Screens each role can use; the server refuses the rest, so showing them only invites errors.
+    ROLE_SECTIONS = {
+        "organizer": {"Dashboard", "Classification", "Pair & Assign ID", "Failed Intake", "Verify Photos",
+                      "Bank Check", "Duplicates", "Settings"},
+        "admin": {"Dashboard", "Verify Photos", "Bank Check", "Duplicates", "Users", "Settings"},
+        "employee": {"Dashboard", "Verify Photos", "Settings"},
+    }
+
+    def _show_sections_for_role(self, role: Optional[str]) -> None:
+        allowed = self.ROLE_SECTIONS.get(role or "", {"Dashboard", "Settings"})
+        for name, btn in self.nav_buttons.items():
+            btn.setVisible(name in allowed)
 
     def _init_pages(self) -> None:
         self.pages["Dashboard"] = self._build_dashboard_page()
         self.pages["Classification"] = self._build_classification_page()
         self.pages["Pair & Assign ID"] = self._build_pair_assign_page()
-        self.pages["Review & Process"] = self._build_placeholder_page(
-            "Validate, Process Batch & Sync",
-            "Stage 5–8: Validate pairs/IDs/duplicates/paths, write persistent intake manifest, copy & verify "
-            "standardized files, and synchronize records with PostgreSQL.",
-        )
         self.pages["Failed Intake"] = self._build_failed_intake_page()
         self.pages["Verify Photos"] = self._build_verification_page()
         self.pages["Bank Check"] = self._build_bank_page()
@@ -284,18 +291,6 @@ class CRMSIntakeStationWindow(
         for name, page in self.pages.items():
             if name != "Settings":
                 page.setEnabled(enabled)
-
-    def _build_placeholder_page(self, title: str, description: str) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        heading = QLabel(title)
-        heading.setStyleSheet("font-size: 16px; font-weight: bold;")
-        body = QLabel(description)
-        body.setWordWrap(True)
-        layout.addWidget(heading)
-        layout.addWidget(body)
-        layout.addStretch(1)
-        return page
 
     def _on_error(self, exc: Exception) -> None:
         self.refresh_health_btn.setEnabled(True)

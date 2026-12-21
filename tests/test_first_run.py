@@ -95,3 +95,41 @@ def test_ensure_server_starts_it_only_when_not_running(monkeypatch):
     answers[:] = [True]
     first_run.ensure_server(lines.append)
     assert started == [1]
+
+
+def test_main_pc_that_serves_the_network_uses_https_to_itself(tmp_path):
+    s = first_run.HostSettings(pg_password="x", data_folder=str(tmp_path / "data"), admin_username="a",
+                               admin_full_name="A", admin_password="p" * 12, bank_key="k")
+    assert "CRMS_API_URL=http://127.0.0.1:8000" in first_run.host_env_text(s, tmp_path)
+    (tmp_path / "certs").mkdir()
+    (tmp_path / "certs" / "crms.crt").write_text("c")
+    (tmp_path / "certs" / "crms.key").write_text("k")
+    text = first_run.host_env_text(s, tmp_path)
+    assert "CRMS_API_URL=https://127.0.0.1:8000" in text
+    assert f"CRMS_API_CA={tmp_path / 'certs' / 'crms.crt'}" in text
+
+
+def test_sync_local_env_follows_network_answer(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("DATABASE_URL=x\nCRMS_API_URL=http://127.0.0.1:8000\nCRMS_BANK_KEY=k\n", encoding="utf-8")
+    assert not first_run.sync_local_env(env, tmp_path)  # no certificate: already right
+    (tmp_path / "certs").mkdir()
+    (tmp_path / "certs" / "crms.crt").write_text("c")
+    (tmp_path / "certs" / "crms.key").write_text("k")
+    assert first_run.sync_local_env(env, tmp_path)
+    cert = tmp_path / "certs" / "crms.crt"
+    assert env.read_text(encoding="utf-8") == (
+        f"DATABASE_URL=x\nCRMS_API_URL=https://127.0.0.1:8000\nCRMS_API_CA={cert}\nCRMS_BANK_KEY=k\n")
+    assert not first_run.sync_local_env(env, tmp_path)  # second run changes nothing
+    (tmp_path / "certs" / "crms.crt").rename(tmp_path / "certs" / "crms.crt.off")
+    assert first_run.sync_local_env(env, tmp_path)
+    assert env.read_text(encoding="utf-8") == "DATABASE_URL=x\nCRMS_API_URL=http://127.0.0.1:8000\nCRMS_BANK_KEY=k\n"
+
+
+def test_sync_local_env_leaves_office_pcs_alone(tmp_path):
+    env = tmp_path / ".env"
+    text = "CRMS_API_URL=https://MAINPC:8000\nCRMS_API_CA=C:\\certs\\crms.crt\n"
+    env.write_text(text, encoding="utf-8")
+    assert not first_run.sync_local_env(env, tmp_path)
+    assert env.read_text(encoding="utf-8") == text
+    assert not first_run.sync_local_env(tmp_path / "missing.env", tmp_path)
