@@ -111,7 +111,8 @@ def upload_pairs(
                     batch_id,
                     item.source_path,
                     doc_type,
-                    idempotency_key=upload_key(batch_id, item.sha256 or item.item_id, doc_type),
+                    # The child ID is part of the key: two children's identical files are two uploads.
+                    idempotency_key=upload_key(batch_id, f"{rec.child_id}:{item.sha256 or item.item_id}", doc_type),
                     filename=item.filename if item.filename.upper().startswith(f"{rec.child_id}_")
                     else f"{rec.child_id}_{item.filename}",
                 )

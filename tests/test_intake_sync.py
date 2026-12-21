@@ -46,7 +46,7 @@ def test_upload_only_confirmed_new_pairs_and_confirms_each_doc():
     assert (done, problems) == (1, [])
     assert [u[:2] for u in c.uploads] == [("ABY0001_2.jpg", "photo_verification"), ("ABY0001_3.jpg", "child_photo")]
     # stable key, so a retry cannot duplicate; hashed so it fits the server column (100 characters)
-    assert c.uploads[0][2] == intake_sync.upload_key("b1", "h2", "photo_verification")
+    assert c.uploads[0][2] == intake_sync.upload_key("b1", "ABY0001:h2", "photo_verification")
     assert len(c.uploads[0][2]) == 64
     assert c.confirms == [("d1", "ABY0001"), ("d2", "ABY0001")]
     assert pairs[0].uploaded and not pairs[1].uploaded
@@ -67,3 +67,13 @@ def test_file_name_already_starting_with_child_id_is_not_prefixed_twice():
     items["i2"].filename = "ABY0001_code.jpg"
     intake_sync.upload_pairs(client, "b1", [_pair(1)], items)
     assert [u[0] for u in client.uploads] == ["ABY0001_code.jpg", "ABY0001_3.jpg"]
+
+
+def test_identical_files_for_two_children_are_two_uploads():
+    """Same bytes for two children used to give one key: the second child's upload was a silent replay."""
+    items = {f"i{i}": _item(i) for i in range(6)}
+    for i in items.values():
+        i.sha256 = "same"
+    client = FakeClient()
+    assert intake_sync.upload_pairs(client, "b1", [_pair(1), _pair(2)], items) == (2, [])
+    assert len({u[2] for u in client.uploads}) == 4
