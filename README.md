@@ -13,7 +13,8 @@ client (`crms_desktop_app.py`, code in `crms_desktop/`, one module per screen) t
    as SYSTEM at every boot) and starts it. It then asks whether other office computers will use CRMS; if yes
    it makes `certs\crms.crt`/`crms.key` for this PC's name and IP addresses, serves HTTPS on the network
    (private networks only, firewall rule `CRMS API`) and shows the address and certificate to give the
-   other PCs. Library versions come from `constraints.txt`. Run it again after an update; it restarts the server.
+   other PCs. A later run keeps that answer and keeps this PC's own `.env` address in step; to stop sharing,
+   run `install\install.ps1 -Network no` as administrator. Library versions come from `constraints.txt`. Run it again after an update; it restarts the server.
 3. Open CRMS from the icon. When there is no `.env` yet, a setup wizard opens instead of the sign-in window:
 
 - **Main CRMS computer**: asks for the `postgres` password (used once, not saved), the data folder and the

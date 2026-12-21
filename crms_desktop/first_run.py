@@ -144,6 +144,28 @@ def client_env_text(api_url: str, ca_path: str) -> str:
     )
 
 
+def sync_local_env(env_path: Path = ENV_PATH, app_root: Path = APP_ROOT) -> bool:
+    """Main PC only: point CRMS_API_URL/CRMS_API_CA at this PC's server as it runs now (http, or https once
+    the installer made a certificate). Run by the installer, so switching the network answer keeps the app
+    connected. Office PCs (another address) and other lines are left alone. True if the file changed."""
+    if not env_path.exists():
+        return False
+    lines = env_path.read_text(encoding="utf-8").splitlines()
+    local = {"http://127.0.0.1:8000", "https://127.0.0.1:8000"}
+    if not any(line.strip() in {f"CRMS_API_URL={u}" for u in local} for line in lines):
+        return False
+    cert = str(app_root / "certs" / "crms.crt")
+    out = [ln for ln in lines if ln != f"CRMS_API_CA={cert}"]
+    i = next(i for i, ln in enumerate(out) if ln.strip().startswith("CRMS_API_URL="))
+    out[i] = f"CRMS_API_URL={local_api_url(app_root)}"
+    if serves_network(app_root):
+        out.insert(i + 1, f"CRMS_API_CA={cert}")
+    if out == lines:
+        return False
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return True
+
+
 def write_env(text: str, env_path: Path = ENV_PATH) -> None:
     """Never overwrites: a second setup must not lose an existing bank key or password."""
     with open(env_path, "x", encoding="utf-8") as f:

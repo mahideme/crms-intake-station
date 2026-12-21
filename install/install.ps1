@@ -84,10 +84,18 @@ if ($Role -eq "main") {
         Write-Host "PostgreSQL doesn't seem to be installed. Install it (https://www.postgresql.org/download/windows/) before you open CRMS." -ForegroundColor Yellow
         if (-not $Quiet) { [System.Windows.Forms.MessageBox]::Show("PostgreSQL doesn't seem to be installed on this computer.`n`nInstall it from postgresql.org/download/windows (remember the password you choose), then open CRMS.", "Install CRMS", "OK", "Warning") | Out-Null }
     }
+    $HasCert = (Test-Path "$App\certs\crms.crt") -and (Test-Path "$App\certs\crms.key")
+    # Re-run after an update: keep the earlier answer (-Network no turns sharing off again).
+    if ($Network -eq "" -and $HasCert) { $Network = "yes" }
     if ($Network -eq "") { $Network = if (Ask "Will other office computers use CRMS?`n`nYes: CRMS is shared on the office network (secure connection, private networks only).`nNo: CRMS is used on this computer only.") { "yes" } else { "no" } }
     $HostArg = ""
     if ($Network -eq "yes") {
         Say "Sharing CRMS on the office network"
+        if (-not $HasCert -and (Test-Path "$App\certs\crms.crt.off") -and (Test-Path "$App\certs\crms.key.off")) {
+            # Sharing again: reuse the old certificate, so the other PCs' copies still work.
+            Move-Item -Force "$App\certs\crms.crt.off" "$App\certs\crms.crt"
+            Move-Item -Force "$App\certs\crms.key.off" "$App\certs\crms.key"
+        }
         if (-not ((Test-Path "$App\certs\crms.crt") -and (Test-Path "$App\certs\crms.key"))) {
             $ips = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
                 Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } |
@@ -100,7 +108,18 @@ if ($Role -eq "main") {
                 -Profile Private -Action Allow | Out-Null
         }
         $HostArg = " 0.0.0.0"
+    } elseif ($HasCert) {
+        Say "Stopping sharing CRMS on the office network"
+        Move-Item -Force "$App\certs\crms.crt" "$App\certs\crms.crt.off"
+        Move-Item -Force "$App\certs\crms.key" "$App\certs\crms.key.off"
+        Remove-NetFirewallRule -DisplayName "CRMS API" -ErrorAction SilentlyContinue
     }
+    # The app on this PC must use what the server now answers (http here only, https on the network).
+    Push-Location $App
+    & "$Venv\python.exe" -c "from crms_desktop.first_run import sync_local_env; sync_local_env()"
+    $SyncOk = $LASTEXITCODE -eq 0
+    Pop-Location
+    if (-not $SyncOk) { Stop-WithMessage "Couldn't update the server address in $App\.env." }
     Say "Setting up the CRMS server to start with Windows"
     $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$App\scripts\run_api.cmd`"$HostArg" -WorkingDirectory $App
     $trigger = New-ScheduledTaskTrigger -AtStartup
