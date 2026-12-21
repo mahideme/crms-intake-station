@@ -155,7 +155,8 @@ class CRMSIntakeStationWindow(
         self.upload_pairs_btn.setEnabled(False)
 
         def run():
-            bid = batch_id or self.client.create_batch(area, "photo_verification", year, "folder")["batch_id"]
+            source = getattr(self, "_import_source", "folder")
+            bid = batch_id or self.client.create_batch(area, "photo_verification", year, source)["batch_id"]
             return bid, intake_sync.upload_pairs(self.client, bid, pending, items)
 
         self.runner.run(fn=run, on_success=self._on_upload_done, on_error=self._on_upload_failed)
@@ -165,10 +166,10 @@ class CRMSIntakeStationWindow(
         self.active_batch_id = batch_id
         self.upload_pairs_btn.setEnabled(True)
         self._refresh_counters()
-        msg = f"Uploaded {done} pair(s) to batch {batch_id}."
+        msg = f"Sent {done} child(ren). When the batch is complete, finish it on the Batches screen."
         self.activity_log.append(msg)
         if problems:
-            QMessageBox.warning(self, "Upload", msg + "\nNot uploaded:\n" + "\n".join(problems[:20]))
+            QMessageBox.warning(self, "Send", msg + "\nNot sent:\n" + "\n".join(problems[:20]))
         self.statusBar().showMessage(msg)
 
     def _on_upload_failed(self, exc: Exception) -> None:
@@ -203,6 +204,8 @@ class CRMSIntakeStationWindow(
         self.active_year_spin.setRange(2000, 2050)
         self.active_year_spin.setValue(date.today().year)
         self.active_year_spin.setMaximumWidth(90)
+        # One year for the whole app: the other screens' year boxes follow this one.
+        self.active_year_spin.valueChanged.connect(self._follow_work_year)
         self.logout_btn = QPushButton("Sign out")
         self.logout_btn.setEnabled(False)
 
@@ -214,6 +217,11 @@ class CRMSIntakeStationWindow(
 
         self.logout_btn.clicked.connect(self.on_logout)
         return box
+
+    def _follow_work_year(self, year: int) -> None:
+        for spin in (getattr(self, "report_year_spin", None), getattr(self, "verify_year_spin", None)):
+            if spin is not None:
+                spin.setValue(year)
 
     def _build_nav_rail(self) -> QGroupBox:
         rail = QGroupBox("Workflow")

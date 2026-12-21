@@ -56,10 +56,10 @@ class DashboardView:
         kpi_group = QGroupBox("Today's work && server")
         grid = QGridLayout(kpi_group)
 
-        self.kpi_batch_label = QLabel("Active Batch: None")
+        self.kpi_batch_label = QLabel("Batch being filled: none")
         self.kpi_backend_label = QLabel("Server: not checked yet")
-        self.kpi_imported_label = QLabel("Imported / Classified: 0 / 0")
-        self.kpi_failed_label = QLabel("Failed Intake Items: 0")
+        self.kpi_imported_label = QLabel("Pictures brought in / sorted: 0 / 0")
+        self.kpi_failed_label = QLabel("Pictures put aside: 0")
         self.kpi_backup_label = QLabel("Last backup: not checked yet")
 
         self.refresh_health_btn = QPushButton("Check server")
@@ -72,7 +72,7 @@ class DashboardView:
         grid.addWidget(self.kpi_failed_label, 1, 1)
         grid.addWidget(self.kpi_backup_label, 2, 0, 1, 3)
 
-        excel_group = QGroupBox("Historical Excel (Up to 2026) && Annual Excel Reports (2027+)")
+        excel_group = QGroupBox("Progress and reports")
         ex_layout = QVBoxLayout(excel_group)
 
         row1 = QHBoxLayout()
@@ -109,16 +109,15 @@ class DashboardView:
 
         self.activity_log = QTextEdit()
         self.activity_log.setReadOnly(True)
-        self.activity_log.setPlaceholderText("Recent batch, migration, and report activity...")
+        self.activity_log.setPlaceholderText("What happened today appears here.")
 
         layout.addWidget(kpi_group)
         layout.addWidget(excel_group, 2)
         layout.addWidget(self.activity_log, 1)
 
         # Not built yet; these used to log fake "queued" messages (audit T2-7).
-        for btn in (self.browse_legacy_btn, self.import_legacy_btn):
-            btn.setEnabled(False)
-            btn.setToolTip("Not available yet")
+        for w in (self.legacy_excel_edit, self.browse_legacy_btn, self.import_legacy_btn):
+            w.setVisible(False)  # not built yet; hidden rather than greyed out
         return page
 
     def on_refresh_dashboard(self) -> None:
@@ -167,13 +166,13 @@ class DashboardView:
 
         confirmed_pairs = sum(1 for r in self.paired_records if r.confirmed)
         self.counters_label.setText(
-            f"Total: {total} | Unclassified: {counts['Unclassified']} | "
-            f"Child Photos: {counts['Child Photos']} | Application Forms: {counts['Application Forms']} | "
-            f"Account Books: {counts['Account Books']} | Education Information: {counts['Education Information']} | "
-            f"Confirmed Pairs: {confirmed_pairs}/{len(self.paired_records)} | Failed: {len(self.failed_items)}"
+            f"{total} pictures: {counts['Unclassified']} not sorted, {counts['Child Photos']} child photos, "
+            f"{counts['Application Forms']} forms, {counts['Account Books']} account books, "
+            f"{counts['Education Information']} school papers  ·  children checked: "
+            f"{confirmed_pairs} of {len(self.paired_records)}  ·  put aside: {len(self.failed_items)}"
         )
         self.kpi_imported_label.setText(
-            f"Imported / Classified: {total} / {classified} | Pairs: {confirmed_pairs}"
+            f"Pictures brought in / sorted: {total} / {classified}  ·  children checked: {confirmed_pairs}"
         )
-        self.kpi_failed_label.setText(f"Failed Intake Items: {len(self.failed_items)}")
+        self.kpi_failed_label.setText(f"Pictures put aside: {len(self.failed_items)}")
 

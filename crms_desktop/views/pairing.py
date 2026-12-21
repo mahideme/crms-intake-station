@@ -10,6 +10,7 @@ from typing import Any, Optional
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QIntValidator, QPixmap
 from PySide6.QtWidgets import (
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -41,33 +42,33 @@ class PairingView:
         left_panel = QVBoxLayout(left_widget)
         left_panel.setContentsMargins(0, 0, 0, 0)
 
-        queue_box = QGroupBox("Child Records && Suggested Pairs")
+        queue_box = QGroupBox("Children found")
         q_layout = QVBoxLayout(queue_box)
 
-        q_btns = QHBoxLayout()
-        self.suggest_pairs_btn = QPushButton("Suggest Pairs")
-        self.ai_pair_btn = QPushButton("AI Read && Pair")
-        self.new_pair_btn = QPushButton("+ New Record")
-        self.upload_pairs_btn = QPushButton("Upload Confirmed Pairs")
-        q_btns.addWidget(self.suggest_pairs_btn)
-        q_btns.addWidget(self.ai_pair_btn)
-        q_btns.addWidget(self.new_pair_btn)
-        q_btns.addWidget(self.upload_pairs_btn)
+        q_btns = QGridLayout()  # two rows, so the words fit at the usual window width
+        self.suggest_pairs_btn = QPushButton("Match photos")
+        self.ai_pair_btn = QPushButton("Read cards")
+        self.new_pair_btn = QPushButton("Add child")
+        self.upload_pairs_btn = QPushButton("Send checked children")
+        q_btns.addWidget(self.suggest_pairs_btn, 0, 0)
+        q_btns.addWidget(self.ai_pair_btn, 0, 1)
+        q_btns.addWidget(self.new_pair_btn, 1, 0)
+        q_btns.addWidget(self.upload_pairs_btn, 1, 1)
         q_layout.addLayout(q_btns)
 
 
         self.pair_queue_list = QListWidget()
         q_layout.addWidget(self.pair_queue_list, 1)
 
-        pool_box = QGroupBox("Unassigned Child Photos Pool")
+        pool_box = QGroupBox("Photos not matched yet")
         p_layout = QVBoxLayout(pool_box)
         self.child_photo_pool = QListWidget()
         self.child_photo_pool.setIconSize(QSize(56, 56))
         p_layout.addWidget(self.child_photo_pool, 1)
 
         assign_btns = QHBoxLayout()
-        self.set_code_btn = QPushButton("Set Slot 1 (CODE)")
-        self.set_portrait_btn = QPushButton("Set Slot 2 (PORTRAIT)")
+        self.set_code_btn = QPushButton("Use as code card photo")
+        self.set_portrait_btn = QPushButton("Use as child photo")
         assign_btns.addWidget(self.set_code_btn)
         assign_btns.addWidget(self.set_portrait_btn)
         p_layout.addLayout(assign_btns)
@@ -77,13 +78,13 @@ class PairingView:
 
         right_panel = QVBoxLayout()
 
-        slots_box = QGroupBox("Stage 3 — Pair Child Photographs (Full-Res Previews; Double-Click to Inspect)")
+        slots_box = QGroupBox("Step 3: check the two photos belong together (double-click a photo to see it bigger)")
         s_layout = QVBoxLayout(slots_box)
 
         zoom_row = QHBoxLayout()
-        self.inspect_full_btn = QPushButton("Inspect Full-Res Side-by-Side")
-        self.swap_slots_btn = QPushButton("Swap CODE ↔ PORTRAIT")
-        self.clear_slots_btn = QPushButton("Clear Slots")
+        self.inspect_full_btn = QPushButton("See both bigger")
+        self.swap_slots_btn = QPushButton("Swap the photos")
+        self.clear_slots_btn = QPushButton("Empty both")
         self.zoom_slider = QSlider(Qt.Horizontal)
         self.zoom_slider.setRange(220, 520)
         self.zoom_slider.setValue(320)
@@ -92,14 +93,14 @@ class PairingView:
         zoom_row.addWidget(self.swap_slots_btn)
         zoom_row.addWidget(self.clear_slots_btn)
         zoom_row.addStretch(1)
-        zoom_row.addWidget(QLabel("Slot Size:"))
+        zoom_row.addWidget(QLabel("Photo size:"))
         zoom_row.addWidget(self.zoom_slider)
         s_layout.addLayout(zoom_row)
 
         pair_grid = QHBoxLayout()
 
         slot1_col = QVBoxLayout()
-        self.slot1_title = QLabel("Slot 1: CODE Photo (Child Holding Code Card)")
+        self.slot1_title = QLabel("Code card photo (child holding the card)")
         self.slot1_title.setStyleSheet("font-weight: bold;")
         self.slot1_preview = ClickablePreviewLabel("No CODE photo", on_double_click=self.on_open_full_inspector)
         self.slot1_preview.setAlignment(Qt.AlignCenter)
@@ -113,7 +114,7 @@ class PairingView:
         slot1_col.addWidget(self.slot1_file_label)
 
         slot2_col = QVBoxLayout()
-        self.slot2_title = QLabel("Slot 2: PORTRAIT Photo (Child Portrait)")
+        self.slot2_title = QLabel("Child photo")
         self.slot2_title.setStyleSheet("font-weight: bold;")
         self.slot2_preview = ClickablePreviewLabel("No PORTRAIT photo", on_double_click=self.on_open_full_inspector)
         self.slot2_preview.setAlignment(Qt.AlignCenter)
@@ -130,7 +131,7 @@ class PairingView:
         pair_grid.addLayout(slot2_col, 1)
         s_layout.addLayout(pair_grid, 1)
 
-        id_box = QGroupBox("Stage 4 — Assign Child ID (Locked Area Prefix + Numeric Digits Only)")
+        id_box = QGroupBox("Step 4: type the number on the code card")
         id_layout = QVBoxLayout(id_box)
 
         id_row = QHBoxLayout()
@@ -141,18 +142,18 @@ class PairingView:
         self.locked_prefix_edit.setStyleSheet("background: #ececec; font-weight: bold;")
 
         self.child_digits_edit = QLineEdit()
-        self.child_digits_edit.setPlaceholderText("Enter digits only, e.g. 1582")
+        self.child_digits_edit.setPlaceholderText("Number on the card, e.g. 1582")
         self.child_digits_edit.setValidator(QIntValidator(1, 999999999, self))
         self.child_digits_edit.setMaximumWidth(180)
 
-        self.use_filename_digits_btn = QPushButton("Use Filename Digits")
+        self.use_filename_digits_btn = QPushButton("Take number from file name")
         self.preview_child_id_label = QLabel("Child ID: —")
         self.preview_child_id_label.setStyleSheet("font-weight: bold;")
 
-        self.confirm_pair_btn = QPushButton("Confirm Pair && Next (Enter)")
+        self.confirm_pair_btn = QPushButton("Correct, next child (Enter)")
         self.confirm_pair_btn.setDefault(True)
 
-        id_row.addWidget(QLabel("Area Prefix:"))
+        id_row.addWidget(QLabel("Area:"))
         id_row.addWidget(self.locked_prefix_edit)
         id_row.addWidget(QLabel("+"))
         id_row.addWidget(self.child_digits_edit)
@@ -162,7 +163,7 @@ class PairingView:
         id_row.addWidget(self.confirm_pair_btn)
         id_layout.addLayout(id_row)
 
-        self.pair_validation_label = QLabel("Select or suggest a pair to begin.")
+        self.pair_validation_label = QLabel("Press Match photos, or choose a child on the left.")
         self.pair_validation_label.setWordWrap(True)
         id_layout.addWidget(self.pair_validation_label)
 
@@ -484,17 +485,17 @@ class PairingView:
 
     def _validate_pair(self, rec: PairedChildRecord) -> tuple[bool, str]:
         if not rec.area_prefix:
-            return False, "Enter the area code first."
+            return False, "Type the area code first."
         digits = re.sub(r"\D", "", rec.child_number)
         if not digits:
-            return False, "Enter numeric digits only for Child ID."
+            return False, "Type the number on the code card."
         candidate_id = f"{rec.area_prefix}{digits}"
         for other in self.paired_records:
             if other.pair_id != rec.pair_id and other.child_id == candidate_id:
-                return False, f"Duplicate Child ID '{candidate_id}' already used in this batch."
+                return False, f"{candidate_id} is already used for another child in this batch."
         if not rec.code_item_id or not rec.portrait_item_id:
-            return False, "Both Slot 1 (CODE) and Slot 2 (PORTRAIT) photos are required."
-        return True, f"Valid record ready: {candidate_id} (CODE + PORTRAIT paired)."
+            return False, "Both photos are needed: the code card photo and the child photo."
+        return True, f"Ready: {candidate_id}, both photos chosen."
 
     def _update_pair_validation_ui(self, rec: Optional[PairedChildRecord]) -> None:
         if not rec:
@@ -504,8 +505,7 @@ class PairingView:
         digits = re.sub(r"\D", "", rec.child_number)
         self.preview_child_id_label.setText(f"Child ID: {rec.area_prefix}{digits}" if digits else "Child ID: —")
         ok, msg = self._validate_pair(rec)
-        prefix_state = "CONFIRMED" if rec.confirmed else ("SUGGESTED" if rec.suggested else "DRAFT")
-        self.pair_validation_label.setText(f"[{prefix_state}] {msg}")
+        self.pair_validation_label.setText(f"Checked: {msg}" if rec.confirmed else msg)
 
     def on_confirm_pair_and_next(self) -> None:
         rec = self._current_pair()
@@ -515,7 +515,7 @@ class PairingView:
         rec.child_number = digits
         ok, msg = self._validate_pair(rec)
         if not ok:
-            QMessageBox.warning(self, "Cannot Confirm Pair", msg)
+            QMessageBox.warning(self, "Not ready yet", msg)
             return
         if self.session is None:
             QMessageBox.warning(
@@ -548,12 +548,12 @@ class PairingView:
         if not found:
             QMessageBox.warning(
                 self,
-                "Unknown Child ID",
-                f"{child_id} is not in the registry for your regions.\n\n"
-                "Check the digits against the code photo. A new child has to be "
-                "registered before their photos can be confirmed.",
+                "Child not found",
+                f"There is no child {child_id} in your area.\n\n"
+                "Check the number against the code card photo. A new child has to be "
+                "added to the register before their photos can be sent.",
             )
-            self.statusBar().showMessage(f"{child_id} not found in the registry")
+            self.statusBar().showMessage(f"No child {child_id} in your area")
             return
         rec.child_name = str(found.get("full_name") or "")
         self._mark_pair_confirmed(rec)
@@ -613,11 +613,12 @@ class PairingView:
         self.pair_queue_list.blockSignals(True)
         self.pair_queue_list.clear()
         for rec in self.paired_records:
-            cid = rec.child_id or f"{rec.area_prefix}<?>"
-            mark = "[OK]" if rec.confirmed else ("[SUG]" if rec.suggested else "[...]")
-            has_c = "C" if rec.code_item_id else "-"
-            has_p = "P" if rec.portrait_item_id else "-"
-            lw = QListWidgetItem(f"{mark} {cid}  ({has_c}/{has_p})")
+            cid = rec.child_id or "number not typed"
+            mark = "✔ " if rec.confirmed else "• "
+            slots = (("code card", rec.code_item_id), ("child photo", rec.portrait_item_id))
+            missing = [n for n, ok in slots if not ok]
+            sent = "  (sent)" if rec.uploaded else ""
+            lw = QListWidgetItem(f"{mark}{cid}" + (f"  (missing {' and '.join(missing)})" if missing else "") + sent)
             self.pair_queue_list.addItem(lw)
         if select_current and 0 <= self.current_pair_index < len(self.paired_records):
             self.pair_queue_list.setCurrentRow(self.current_pair_index)

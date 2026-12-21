@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
 
 from ai_assistant import AIClassificationResult, classify_item_4_tasks
 from crms_desktop.scan import CATEGORIES, _scan_and_prepare_folder
-from crms_service_client import CRMSApiError
 from intake_sync import IntakeItem
 
 MANUAL_FLAG_REASON = "Flagged manually during classification"
@@ -37,30 +36,31 @@ class ClassificationView:
         page = QWidget()
         layout = QVBoxLayout(page)
 
-        import_box = QGroupBox("Stage 1 — Import Folder (Originals Are Never Moved or Renamed on Import)")
+        import_box = QGroupBox("Step 1: bring in a folder of photos (your files are never moved or renamed)")
         imp_layout = QHBoxLayout(import_box)
 
         self.import_area_edit = QLineEdit()
         self.import_area_edit.setPlaceholderText("Area code, e.g. ABY")
         self.import_area_edit.setMaximumWidth(80)
         self.import_source_combo = QComboBox()
-        self.import_source_combo.addItems(["folder", "scanner", "usb_sd"])
-        self.import_folder_btn = QPushButton("Import Folder...")
-        self.batch_status_label = QLabel("Batch: None")
+        for text, value in (("A folder", "folder"), ("Scanner", "scanner"), ("USB stick or SD card", "usb_sd")):
+            self.import_source_combo.addItem(text, value)
+        self.import_folder_btn = QPushButton("Choose folder…")
+        self.batch_status_label = QLabel("")
 
         imp_layout.addWidget(QLabel("Area:"))
         imp_layout.addWidget(self.import_area_edit)
-        imp_layout.addWidget(QLabel("Source:"))
+        imp_layout.addWidget(QLabel("From:"))
         imp_layout.addWidget(self.import_source_combo)
         imp_layout.addWidget(self.import_folder_btn)
         imp_layout.addWidget(self.batch_status_label, 1)
 
-        classify_box = QGroupBox("Stage 2 — Classify Imported Documents (Shortcuts: 1–4)")
+        classify_box = QGroupBox("Step 2: say what each picture is (select, then press a button or the keys 1 to 4)")
         cls_layout = QVBoxLayout(classify_box)
 
         filter_row = QHBoxLayout()
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Filter by filename...")
+        self.search_edit.setPlaceholderText("Find by file name…")
         self.category_filter_combo = QComboBox()
         self.category_filter_combo.addItems(["All"] + CATEGORIES)
         filter_row.addWidget(QLabel("Search:"))
@@ -74,8 +74,8 @@ class ClassificationView:
         self.btn_cat_2 = QPushButton("2: Application Forms")
         self.btn_cat_3 = QPushButton("3: Account Books")
         self.btn_cat_4 = QPushButton("4: Education Information")
-        self.btn_flag_failed = QPushButton("Flag Selected → Failed Intake")
-        self.btn_ai_classify = QPushButton("Run AI (4 Tasks)")
+        self.btn_flag_failed = QPushButton("Put aside (problem)")
+        self.btn_ai_classify = QPushButton("Sort automatically")
         action_row.addWidget(self.btn_cat_1)
         action_row.addWidget(self.btn_cat_2)
         action_row.addWidget(self.btn_cat_3)
@@ -119,15 +119,15 @@ class ClassificationView:
         layout = QVBoxLayout(page)
         layout.addWidget(
             QLabel(
-                "Quarantined items (corrupt/unreadable files, duplicates, or manually flagged items) "
-                "stay isolated from clean batch processing until resolved."
+                "Pictures put aside: damaged files, copies of the same picture, and pictures someone put aside. "
+                "They are not sent anywhere until they are brought back."
             )
         )
         self.failed_list = QListWidget()
         layout.addWidget(self.failed_list, 1)
 
         btn_row = QHBoxLayout()
-        self.requeue_failed_btn = QPushButton("Return Selected to Unclassified Queue")
+        self.requeue_failed_btn = QPushButton("Bring back to step 2")
         btn_row.addWidget(self.requeue_failed_btn)
         btn_row.addStretch(1)
         layout.addLayout(btn_row)
@@ -147,21 +147,17 @@ class ClassificationView:
         )
         if not folder:
             return
-        year = int(self.active_year_spin.value())
-        source_type = self.import_source_combo.currentText()
+        self._import_source = self.import_source_combo.currentData() or "folder"
         cache_dir = str(self._storage_root() / "cache" / "thumbs")
 
         self.import_folder_btn.setEnabled(False)
         self.statusBar().showMessage(f"Scanning & hashing {folder} in background...")
 
         def run_import():
+            # The server batch is made when the first pair is uploaded, so an import alone leaves no
+            # empty batch behind on the Batches screen.
             batch_id: Optional[str] = self.active_batch_id
             batch_error = ""
-            if not batch_id and self.session is not None:
-                try:
-                    batch_id = self.client.create_batch(area, "document_intake", year, source_type)["batch_id"]
-                except Exception as exc:  # noqa: BLE001 - shown to the user below; import continues locally
-                    batch_error = exc.detail if isinstance(exc, CRMSApiError) else str(exc)
             ready, failed = _scan_and_prepare_folder(folder, cache_dir)
             return batch_id, ready, failed, batch_error
 
@@ -179,13 +175,8 @@ class ClassificationView:
         self.import_folder_btn.setEnabled(True)
         batch_id, ready, failed, batch_error = res
         if batch_error:
-            self.activity_log.append(f"No batch created on the server ({batch_error}); upload will create one.")
-        if batch_id:
-            self.active_batch_id = str(batch_id)
-            self.kpi_batch_label.setText(f"Active Batch: {self.active_batch_id}")
-            self.batch_status_label.setText(f"Batch: {self.active_batch_id} | Source: {folder}")
-        else:
-            self.batch_status_label.setText(f"Local Intake | Source: {folder}")
+            self.activity_log.append(batch_error)
+        self.batch_status_label.setText(f"From {folder}")
 
         self.intake_items.extend(ready)
         self.failed_items.extend(failed)
@@ -195,8 +186,8 @@ class ClassificationView:
         self._refresh_counters()
 
         msg = (
-            f"Imported from '{folder}': {len(ready)} readable file(s), "
-            f"{len(failed)} quarantined to Failed Intake (originals untouched)."
+            f"Brought in {len(ready)} picture(s) from {folder}"
+            + (f"; {len(failed)} could not be read and were put aside." if failed else ".")
         )
         self.activity_log.append(msg)
         self.statusBar().showMessage(msg)
@@ -261,7 +252,7 @@ class ClassificationView:
         self._refresh_counters()
         kept = len(ids) - restored
         note = f"; {kept} damaged file(s) stay here (scan them again)" if kept else ""
-        self.statusBar().showMessage(f"Returned {restored} item(s) to the Unclassified queue{note}")
+        self.statusBar().showMessage(f"Brought back {restored} picture(s) to step 2{note}")
 
     def on_run_ai_classification(self) -> None:
         targets = self.thumb_grid.selectedItems()
