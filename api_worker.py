@@ -29,9 +29,9 @@ class _Relay(QObject):
     must never be touched from there (it warns, and on Windows it can crash).
     """
 
-    def __init__(self, on_success, on_error, parent: QObject) -> None:
+    def __init__(self, on_success, on_error, on_done, parent: QObject) -> None:
         super().__init__(parent)
-        self._on_success, self._on_error = on_success, on_error
+        self._on_success, self._on_error, self._on_done = on_success, on_error, on_done
 
     @Slot(object)
     def ok(self, result: Any) -> None:
@@ -40,6 +40,10 @@ class _Relay(QObject):
     @Slot(Exception)
     def fail(self, exc: Exception) -> None:
         self._on_error(exc)
+
+    @Slot()
+    def done(self) -> None:
+        self._on_done()
 
 
 class BackgroundRunner(QObject):
@@ -57,7 +61,13 @@ class BackgroundRunner(QObject):
         task = _WorkerTask(fn)
         task.moveToThread(thread)
 
-        relay = _Relay(on_success, on_error, self)
+        def done() -> None:
+            # GUI thread: forget the thread before deleting it, so nobody touches a deleted QThread.
+            self._cleanup(thread, task)
+            thread.deleteLater()
+            relay.deleteLater()
+
+        relay = _Relay(on_success, on_error, done, self)
         thread.started.connect(task.run)
         task.finished.connect(relay.ok)
         task.failed.connect(relay.fail)
@@ -66,9 +76,7 @@ class BackgroundRunner(QObject):
         task.failed.connect(task.deleteLater)
         task.finished.connect(thread.quit)
         task.failed.connect(thread.quit)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(relay.deleteLater)
-        thread.finished.connect(lambda t=thread, w=task: self._cleanup(t, w))
+        thread.finished.connect(relay.done)
 
         self._threads.append((thread, task))
         thread.start()
