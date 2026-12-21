@@ -78,6 +78,16 @@ class DatabasePage(QWizardPage):
         form.addRow("PostgreSQL password:", self.pg_password)
         form.addRow(_wrap("Photos and documents are kept in this folder. Pick a disk with plenty of space."))
         form.addRow("Data folder:", row)
+        self.backup_folder = QLineEdit()
+        self.backup_folder.setPlaceholderText(r"for example E:\CRMS_Backups on an external drive")
+        backup_browse = QPushButton("Choose…")
+        backup_browse.clicked.connect(self._browse_backup)
+        backup_row = QHBoxLayout()
+        backup_row.addWidget(self.backup_folder, 1)
+        backup_row.addWidget(backup_browse)
+        form.addRow(_wrap("Every night CRMS copies the records and photos to this folder. Use an external drive "
+                          "or a second disk, never the same disk as the data folder."))
+        form.addRow("Backup folder:", backup_row)
         self.error = _error()
         form.addRow(self.error)
 
@@ -86,9 +96,19 @@ class DatabasePage(QWizardPage):
         if folder:
             self.data_folder.setText(str(Path(folder)))
 
+    def _browse_backup(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Backup folder", self.backup_folder.text())
+        if folder:
+            self.backup_folder.setText(str(Path(folder)))
+
     def validatePage(self) -> bool:  # noqa: N802
         if not self.pg_password.text() or not self.data_folder.text().strip():
-            self.error.setText("Fill in both boxes.")
+            self.error.setText("Fill in the password and the data folder.")
+            return False
+        backup = self.backup_folder.text().strip()
+        if backup and Path(backup).drive and Path(backup).drive == Path(self.data_folder.text().strip()).drive:
+            self.error.setText("The backup folder is on the same disk as the data folder. Choose another disk, "
+                               "or leave the box empty to set backups up later.")
             return False
         self.error.setText("Checking PostgreSQL…")
         self.repaint()
@@ -292,6 +312,7 @@ class SetupWizard(QWizard):
             admin_full_name=self.admin.full_name.text().strip(),
             admin_password=self.admin.password.text(),
             bank_key=self.bank_key.key,
+            backup_folder=self.database.backup_folder.text().strip(),
         )
 
     def reject(self) -> None:

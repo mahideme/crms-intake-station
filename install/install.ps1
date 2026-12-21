@@ -127,6 +127,33 @@ if ($Role -eq "main") {
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
     Register-ScheduledTask -TaskName "CRMS API" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     & (Join-Path $App "scripts\stop_api.cmd") | Out-Null  # after an update, restart on the new code
+    $EnvFile = Join-Path $App ".env"
+    if ((Test-Path $EnvFile) -and -not $Quiet) {
+        # An update may change the tables. This asks for the postgres password only when it must.
+        Say "Checking the database"
+        Push-Location $App
+        & "$Venv\python.exe" (Join-Path $App "scripts\maintenance.py") update-database
+        $DbOk = $LASTEXITCODE -eq 0
+        Pop-Location
+        if (-not $DbOk) { Stop-WithMessage "The database couldn't be updated. CRMS was not restarted. Run Install CRMS again." }
+        if (-not (Select-String -Path $EnvFile -Pattern "^CRMS_BACKUP_DEST=" -Quiet)) {
+            [System.Windows.Forms.MessageBox]::Show("Choose where CRMS keeps its nightly backup.`n`nUse an external drive or a second disk, not the disk the records are on.", "Install CRMS", "OK", "Information") | Out-Null
+            $pick = New-Object System.Windows.Forms.FolderBrowserDialog
+            $pick.Description = "Backup folder for CRMS (external drive or second disk)"
+            if ($pick.ShowDialog() -eq "OK") {
+                Push-Location $App
+                & "$Venv\python.exe" (Join-Path $App "scripts\maintenance.py") setup-backup --dest (Join-Path $pick.SelectedPath "CRMS_Backups")
+                Pop-Location
+            } else {
+                Write-Host "No backup folder chosen. Run Install CRMS again to set it." -ForegroundColor Yellow
+            }
+        }
+    }
+    Say "Setting up the nightly backup"
+    $bAction = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$App\scripts\run_backup.cmd`"" -WorkingDirectory $App
+    $bTrigger = New-ScheduledTaskTrigger -Daily -At 23:00
+    $bSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -WakeToRun
+    Register-ScheduledTask -TaskName "CRMS Backup" -Action $bAction -Trigger $bTrigger -Principal $principal -Settings $bSettings -Force | Out-Null
     Start-ScheduledTask -TaskName "CRMS API"
     Write-Host "The CRMS server starts now and at every boot (log: $App\logs\api.log)."
     if ($Network -eq "yes") {

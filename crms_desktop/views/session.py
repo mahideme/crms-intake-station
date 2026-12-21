@@ -137,6 +137,11 @@ class SessionView:
         self.refresh_health_btn.setEnabled(True)
         ok = data.get("status", "ok") == "ok"
         self.kpi_backend_label.setText("Server: working" if ok else "Server: has a problem")
+        from crms_desktop.views.dashboard import backup_text
+
+        text, warn = backup_text(data.get("backup"))
+        self.kpi_backup_label.setText(text)
+        self.kpi_backup_label.setStyleSheet("color: #b00020; font-weight: bold;" if warn else "color: #1b5e20;")
         self.statusBar().showMessage("Connected to the CRMS server" if ok else "The CRMS server has a problem")
 
     def on_apply_settings(self) -> None:

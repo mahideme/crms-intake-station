@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -32,6 +32,20 @@ STATE_LABELS = {
 }
 
 
+def backup_text(info: dict | None, now: datetime | None = None) -> tuple[str, bool]:
+    """(line for the Dashboard, True when it needs attention)."""
+    if not info or not info.get("set_up"):
+        return "Backups are not set up yet. Ask your admin to run Install CRMS on the main computer.", True
+    if not info.get("last_ok"):
+        return f"No backup has worked yet. {info.get('message', '')}".strip(), True
+    last = datetime.fromisoformat(info["last_ok"])
+    days = ((now or datetime.now(timezone.utc)) - last).days
+    when = "today" if days == 0 else "yesterday" if days == 1 else f"{days} days ago"
+    if days >= 2 or not info.get("ok"):
+        return f"Last good backup: {when}. {info.get('message', '')} Tell your admin.".strip(), True
+    return f"Last good backup: {when}.", False
+
+
 class DashboardView:
     """Mixed into CRMSIntakeStationWindow; uses its widgets and client."""
 
@@ -46,6 +60,7 @@ class DashboardView:
         self.kpi_backend_label = QLabel("Server: not checked yet")
         self.kpi_imported_label = QLabel("Imported / Classified: 0 / 0")
         self.kpi_failed_label = QLabel("Failed Intake Items: 0")
+        self.kpi_backup_label = QLabel("Last backup: not checked yet")
 
         self.refresh_health_btn = QPushButton("Check server")
         self.refresh_health_btn.clicked.connect(self.on_check_health)
@@ -55,6 +70,7 @@ class DashboardView:
         grid.addWidget(self.refresh_health_btn, 0, 2)
         grid.addWidget(self.kpi_imported_label, 1, 0)
         grid.addWidget(self.kpi_failed_label, 1, 1)
+        grid.addWidget(self.kpi_backup_label, 2, 0, 1, 3)
 
         excel_group = QGroupBox("Historical Excel (Up to 2026) && Annual Excel Reports (2027+)")
         ex_layout = QVBoxLayout(excel_group)
