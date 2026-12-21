@@ -1,5 +1,6 @@
 """Health, login, logout and password change."""
 
+import json
 import secrets
 import shutil
 from datetime import timedelta
@@ -11,7 +12,14 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session
 
-from crms.config import LOCKOUT_MINUTES, LOCKOUT_THRESHOLD, MIN_FREE_DISK_BYTES, SESSION_MAX_HOURS, STORAGE_ROOT
+from crms.config import (
+    LOCKOUT_MINUTES,
+    LOCKOUT_THRESHOLD,
+    LOG_DIR,
+    MIN_FREE_DISK_BYTES,
+    SESSION_MAX_HOURS,
+    STORAGE_ROOT,
+)
 from crms.db import SessionRecord, User, utcnow
 from crms.schemas import ChangePasswordRequest, LoginRequest, LoginResponse
 from crms.security import (
@@ -28,6 +36,17 @@ from crms.security import (
 
 router = APIRouter()
 
+def last_backup() -> dict:
+    """What scripts/maintenance.py backup recorded last night, for the Dashboard. Never an error here:
+    a missing backup must not stop people working, but staff should see it."""
+    try:
+        record = json.loads((LOG_DIR / "last-backup.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"set_up": False, "ok": False, "last_ok": None, "message": "No backup has run yet."}
+    return {"set_up": True, "ok": bool(record.get("ok")), "last_ok": record.get("last_ok"),
+            "message": str(record.get("message", ""))}
+
+
 @router.get("/health")
 def health(db: Session = Depends(get_db)):
     """Database reachable and enough disk for photos; 503 otherwise, so monitoring notices (audit T2-4)."""
@@ -40,7 +59,7 @@ def health(db: Session = Depends(get_db)):
     if free < MIN_FREE_DISK_BYTES:
         problems.append(f"disk: only {free // 1024**2} MB free under {STORAGE_ROOT}")
     body = {"status": "error" if problems else "ok", "problems": problems, "disk_free_mb": free // 1024**2,
-            "timestamp": utcnow().isoformat()}
+            "timestamp": utcnow().isoformat(), "backup": last_backup()}
     if problems:
         raise HTTPException(status_code=503, detail=body)
     return body

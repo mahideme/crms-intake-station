@@ -59,6 +59,7 @@ from crms.routes import (
     review,
     session,
     verification,
+    worklist,
 )
 from crms.security import audit, has_region_access, hash_password, hash_session_token, verify_password  # noqa: F401
 
@@ -68,5 +69,6 @@ if DATABASE_URL.split("://", 1)[-1].startswith("postgres:"):
 
 app = FastAPI(title="CRMS Document Receiving & Organizing Service", version="1.0.0")
 app.middleware("http")(request_log)
-for module in (session, admin, batches, review, employee, children, annual, verification, bank, reports, duplicates):
+for module in (session, admin, batches, review, employee, children, annual, verification, bank, reports, duplicates,
+               worklist):
     app.include_router(module.router)

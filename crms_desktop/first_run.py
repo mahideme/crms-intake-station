@@ -53,6 +53,8 @@ class HostSettings:
     pg_user: str = "postgres"
     db_name: str = "crms_db"
     app_password: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    backup_password: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    backup_folder: str = ""
 
     def url(self, user: str, password: str, database: str) -> str:
         from sqlalchemy.engine import URL
@@ -67,6 +69,10 @@ class HostSettings:
     @property
     def app_url(self) -> str:
         return self.url("crms_app", self.app_password, self.db_name)
+
+    @property
+    def backup_url(self) -> str:
+        return self.url("crms_backup", self.backup_password, self.db_name)
 
 
 def _libpq(url: str) -> str:
@@ -133,6 +139,8 @@ def host_env_text(s: HostSettings, app_root: Path = APP_ROOT) -> str:
         f"CRMS_API_URL={local_api_url(app_root)}\n"
         f"{ca}"
         f"CRMS_BANK_KEY={s.bank_key}\n"
+        f"CRMS_BACKUP_DATABASE_URL={s.backup_url}\n"
+        + (f"CRMS_BACKUP_DEST={s.backup_folder}\n" if s.backup_folder else "")
     )
 
 
@@ -164,6 +172,34 @@ def sync_local_env(env_path: Path = ENV_PATH, app_root: Path = APP_ROOT) -> bool
         return False
     env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
     return True
+
+
+def set_env_value(key: str, value: str, env_path: Path = ENV_PATH) -> None:
+    """Add or change one KEY=value line of .env, keeping every other line as it is."""
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    out = [ln for ln in lines if not ln.strip().startswith(f"{key}=")]
+    at = next((i for i, ln in enumerate(lines) if ln.strip().startswith(f"{key}=")), len(out))
+    out.insert(min(at, len(out)), f"{key}={value}")
+    tmp = env_path.with_suffix(".tmp")
+    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    os.replace(tmp, env_path)
+
+
+def create_backup_login(owner_url: str, password: str) -> None:
+    """crms_backup: a login that can only read (for pg_dump at night), with the given password."""
+    import psycopg
+    from psycopg import sql
+
+    with psycopg.connect(_libpq(owner_url), autocommit=True) as conn:
+        if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'crms_backup'").fetchone():
+            conn.execute("CREATE ROLE crms_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION")
+        conn.execute(sql.SQL("ALTER ROLE crms_backup PASSWORD {}").format(sql.Literal(password)))
+        if conn.info.server_version >= 140000:
+            conn.execute("GRANT pg_read_all_data TO crms_backup")
+        else:
+            conn.execute("GRANT USAGE ON SCHEMA public TO crms_backup")
+            conn.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO crms_backup")
+            conn.execute("GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO crms_backup")
 
 
 def write_env(text: str, env_path: Path = ENV_PATH) -> None:
@@ -213,6 +249,14 @@ def set_up_main_pc(s: HostSettings, report: Callable[[str], None]) -> None:
     run_migrations(s)
     report("Creating the app's own database login…")
     create_app_login(s)
+    report("Creating the backup login (read-only)…")
+    create_backup_login(s.owner_url, s.backup_password)
+    if s.backup_folder:
+        try:
+            Path(s.backup_folder).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            report(f"Can't use {s.backup_folder} for backups ({exc.strerror}); set the backup folder later.")
+            s.backup_folder = ""
     report("Adding the first admin…")
     try:
         create_admin(s)

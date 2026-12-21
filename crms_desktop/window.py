@@ -24,6 +24,7 @@ import intake_sync
 from api_worker import BackgroundRunner
 from crms_desktop.messages import friendly_error, is_signed_out
 from crms_desktop.views.bank import BankView
+from crms_desktop.views.batches import BatchesView
 from crms_desktop.views.classification import ClassificationView
 from crms_desktop.views.dashboard import DashboardView
 from crms_desktop.views.duplicates import DuplicatesView
@@ -36,13 +37,16 @@ from intake_sync import IntakeItem, PairedChildRecord
 
 
 class CRMSIntakeStationWindow(
-    DashboardView, ClassificationView, PairingView, SessionView, VerificationView, BankView, DuplicatesView, UsersView,
+    DashboardView, ClassificationView, PairingView, BatchesView, SessionView, VerificationView, BankView,
+    DuplicatesView, UsersView,
     QMainWindow
 ):
     NAV_SECTIONS = [
+        "My work",
         "Dashboard",
         "Classification",
         "Pair & Assign ID",
+        "Batches",
         "Failed Intake",
         "Verify Photos",
         "Bank Check",
@@ -151,7 +155,8 @@ class CRMSIntakeStationWindow(
         self.upload_pairs_btn.setEnabled(False)
 
         def run():
-            bid = batch_id or self.client.create_batch(area, "photo_verification", year, "folder")["batch_id"]
+            source = getattr(self, "_import_source", "folder")
+            bid = batch_id or self.client.create_batch(area, "photo_verification", year, source)["batch_id"]
             return bid, intake_sync.upload_pairs(self.client, bid, pending, items)
 
         self.runner.run(fn=run, on_success=self._on_upload_done, on_error=self._on_upload_failed)
@@ -161,10 +166,10 @@ class CRMSIntakeStationWindow(
         self.active_batch_id = batch_id
         self.upload_pairs_btn.setEnabled(True)
         self._refresh_counters()
-        msg = f"Uploaded {done} pair(s) to batch {batch_id}."
+        msg = f"Sent {done} child(ren). When the batch is complete, finish it on the Batches screen."
         self.activity_log.append(msg)
         if problems:
-            QMessageBox.warning(self, "Upload", msg + "\nNot uploaded:\n" + "\n".join(problems[:20]))
+            QMessageBox.warning(self, "Send", msg + "\nNot sent:\n" + "\n".join(problems[:20]))
         self.statusBar().showMessage(msg)
 
     def _on_upload_failed(self, exc: Exception) -> None:
@@ -199,6 +204,8 @@ class CRMSIntakeStationWindow(
         self.active_year_spin.setRange(2000, 2050)
         self.active_year_spin.setValue(date.today().year)
         self.active_year_spin.setMaximumWidth(90)
+        # One year for the whole app: the other screens' year boxes follow this one.
+        self.active_year_spin.valueChanged.connect(self._follow_work_year)
         self.logout_btn = QPushButton("Sign out")
         self.logout_btn.setEnabled(False)
 
@@ -210,6 +217,11 @@ class CRMSIntakeStationWindow(
 
         self.logout_btn.clicked.connect(self.on_logout)
         return box
+
+    def _follow_work_year(self, year: int) -> None:
+        for spin in (getattr(self, "report_year_spin", None), getattr(self, "verify_year_spin", None)):
+            if spin is not None:
+                spin.setValue(year)
 
     def _build_nav_rail(self) -> QGroupBox:
         rail = QGroupBox("Workflow")
@@ -230,11 +242,13 @@ class CRMSIntakeStationWindow(
 
     # Screens each role can use; the server refuses the rest, so showing them only invites errors.
     ROLE_SECTIONS = {
-        "organizer": {"Dashboard", "Classification", "Pair & Assign ID", "Failed Intake", "Verify Photos",
-                      "Bank Check", "Duplicates", "Settings"},
-        "admin": {"Dashboard", "Verify Photos", "Bank Check", "Duplicates", "Users", "Settings"},
-        "employee": {"Dashboard", "Verify Photos", "Settings"},
+        "organizer": {"Dashboard", "Classification", "Pair & Assign ID", "Batches", "Failed Intake",
+                      "Verify Photos", "Bank Check", "Duplicates", "Settings"},
+        "admin": {"Dashboard", "Batches", "Verify Photos", "Bank Check", "Duplicates", "Users", "Settings"},
+        "employee": {"My work", "Verify Photos", "Settings"},
     }
+    # The screen each role starts on.
+    HOME_SECTION = {"organizer": "Classification", "admin": "Dashboard", "employee": "My work"}
 
     def _show_sections_for_role(self, role: Optional[str]) -> None:
         allowed = self.ROLE_SECTIONS.get(role or "", {"Dashboard", "Settings"})
@@ -245,6 +259,8 @@ class CRMSIntakeStationWindow(
         self.pages["Dashboard"] = self._build_dashboard_page()
         self.pages["Classification"] = self._build_classification_page()
         self.pages["Pair & Assign ID"] = self._build_pair_assign_page()
+        self.pages["Batches"] = self._build_batches_page()
+        self.pages["My work"] = self._build_my_work_page()
         self.pages["Failed Intake"] = self._build_failed_intake_page()
         self.pages["Verify Photos"] = self._build_verification_page()
         self.pages["Bank Check"] = self._build_bank_page()
@@ -284,6 +300,10 @@ class CRMSIntakeStationWindow(
                 self._refresh_pair_ui()
         if section_name == "Users":
             self.on_load_users()
+        if section_name == "Batches" and self.session is not None and self.batches_area_edit.text().strip():
+            self.on_load_batches()
+        if section_name == "My work" and self.session is not None:
+            self.on_load_my_batches()
         self._refresh_counters()
         self.statusBar().showMessage(f"Section: {section_name}")
 

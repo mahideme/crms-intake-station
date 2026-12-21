@@ -1,5 +1,7 @@
 # CRMS intake station
 
+Office staff: see **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** (installing, daily work, backups, updates).
+
 FastAPI service (`main.py`) with a PostgreSQL database, and a PySide6 desktop
 client (`crms_desktop_app.py`, code in `crms_desktop/`, one module per screen) that talks only to the API.
 

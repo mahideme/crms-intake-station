@@ -137,6 +137,14 @@ def finish_child(
 
     item.processed_by = user.user_id
     item.processed_at = utcnow()
+    db.flush()
+    still_pending = db.execute(
+        select(BatchChild).where(BatchChild.batch_id == batch.batch_id, BatchChild.work_state == "Pending")
+    ).first()
+    if still_pending is None:  # the last child: the batch is finished
+        batch.work_status = "Completed"
+        batch.completed_at = utcnow()
+        batch.completed_by = user.user_id
     audit(
         db,
         user.user_id,
