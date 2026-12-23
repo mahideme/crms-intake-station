@@ -72,8 +72,10 @@ class TryOut:
     def run(self, *command, env=None) -> None:
         # Output goes to a file: PostgreSQL keeps running, and a pipe to it would never close.
         with self.log.open("ab") as log:
+            log.write(f"--- {time.strftime('%H:%M:%S')} {' '.join(Path(c).name for c in command)}\n".encode())
+            log.flush()
             subprocess.run([str(c) for c in command], cwd=APP_ROOT, env=env or self.pg_env(), stdout=log,
-                           stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, check=True)
+                           stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, check=True, timeout=180)
 
     def pg_env(self) -> dict[str, str]:
         import PySide6
@@ -110,7 +112,7 @@ class TryOut:
         if (self.pg_data / "postmaster.pid").exists():
             try:
                 self.run(self.pg_bin / "pg_ctl", "stop", "-w", "-m", "fast", "-D", self.pg_data)
-            except subprocess.CalledProcessError:
+            except subprocess.SubprocessError:
                 pass  # the file was left behind by a crash; nothing is running
 
     def prepare_data(self) -> None:
@@ -145,7 +147,10 @@ class TryOut:
         self.address.unlink(missing_ok=True)
         if self.api and self.api.poll() is None:
             self.api.terminate()
-            self.api.wait(15)
+            try:
+                self.api.wait(15)
+            except subprocess.TimeoutExpired:
+                self.api.kill()
         self.stop_database()
 
     def open_app(self) -> None:
@@ -180,7 +185,7 @@ def main(argv: list[str]) -> int:
         else:
             print("CRMS is open. Leave this window open; it closes by itself when you close CRMS.")
             crms.open_app()
-    except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
+    except (subprocess.SubprocessError, RuntimeError, OSError) as exc:
         print(f"\nCRMS couldn't start: {exc}\nThe details are in {crms.log}")
         return 1
     finally:
