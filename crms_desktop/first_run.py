@@ -17,6 +17,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlsplit
+
+from crms_service_client import LOOPBACK
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 ENV_PATH = APP_ROOT / ".env"
@@ -33,6 +36,46 @@ def serves_network(app_root: Path = APP_ROOT) -> bool:
 
 def local_api_url(app_root: Path = APP_ROOT) -> str:
     return "https://127.0.0.1:8000" if serves_network(app_root) else LOCAL_API_URL
+
+
+def is_this_pc(url: str) -> bool:
+    return urlsplit(url).hostname in LOOPBACK
+
+
+def server_url(typed: str) -> str:
+    """'MAINPC' -> 'https://MAINPC:8000'. ValueError (in plain words) if it can't be an address."""
+    text = typed.strip().rstrip("/")
+    bare = re.sub(r"^https?://", "", text, flags=re.IGNORECASE)
+    match = re.fullmatch(r"([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)(?::([0-9]{1,5}))?", bare)
+    if not match:
+        raise ValueError("That is not a computer name or address. Type it like MAINPC or 192.168.1.20.")
+    return f"https://{match[1]}:{match[2] or 8000}"
+
+
+def save_connection(url: str, cert: str, env_path: Path = ENV_PATH, app_root: Path = APP_ROOT) -> str:
+    """Remember the server in .env, keeping every other line. Returns the certificate path now in use.
+
+    Another PC's certificate is kept as certs/main-pc.crt: certs/crms.crt may be this PC's own."""
+    own = app_root / "certs" / "crms.crt"
+    if cert and Path(cert).resolve() != own.resolve():
+        target = app_root / "certs" / "main-pc.crt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if Path(cert).resolve() != target.resolve():
+            shutil.copyfile(cert, target)
+        cert = str(target)
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    out = [ln for ln in lines if not ln.strip().startswith(("CRMS_API_URL=", "CRMS_API_CA="))]
+    out.append(f"CRMS_API_URL={url}")
+    os.environ["CRMS_API_URL"] = url
+    if cert:
+        out.append(f"CRMS_API_CA={cert}")
+        os.environ["CRMS_API_CA"] = cert
+    else:
+        os.environ.pop("CRMS_API_CA", None)
+    tmp = env_path.with_suffix(".tmp")
+    tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    os.replace(tmp, env_path)
+    return cert
 
 
 def needs_setup(env_path: Path = ENV_PATH) -> bool:
