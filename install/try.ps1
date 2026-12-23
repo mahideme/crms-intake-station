@@ -36,6 +36,6 @@ if (-not (Test-Path $VenvPython) -or -not (Test-Path $Stamp) -or (Get-Content $S
     Set-Content $Stamp $Wanted
 }
 
-$More = if ($Check) { @("--check") } else { @() }
+$More = @(if ($Check) { "--check" })  # the outer @() keeps it a list; a plain string is passed letter by letter
 & $VenvPython scripts\try_crms.py @More
 exit $LASTEXITCODE
