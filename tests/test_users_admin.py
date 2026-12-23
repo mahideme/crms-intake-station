@@ -101,3 +101,31 @@ def test_users_screen_only_for_admins(monkeypatch, tmp_path):
     win.client.close()
     win.deleteLater()
     app.processEvents()
+
+
+def test_two_admins_at_the_same_moment(fresh_db):
+    """Same new name twice: one is told it's taken. Turning each other off: one admin always stays."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with main.SessionLocal() as db:
+        add_area(db, "ABY")
+        add_user(db, "u-a", "admin", None)
+        add_user(db, "u-b", "admin", None)
+        ha, hb = login_headers(db, "u-a"), login_headers(db, "u-b")
+        db.commit()
+    c = TestClient(main.app)
+
+    def both(first, second):
+        with ThreadPoolExecutor(2) as pool:
+            return sorted(f.result().status_code for f in [pool.submit(first), pool.submit(second)])
+
+    for i in range(5):
+        body = {"username": f"same{i}", "full_name": "S", "role": "employee", "assigned_cluster": "ABY",
+                "temporary_password": "temp-pass-123"}
+        assert both(lambda b=body: c.post("/admin/users", headers=ha, json=b),
+                    lambda b=body: c.post("/admin/users", headers=hb, json=b)) == [200, 409]
+    codes = both(lambda: c.post("/admin/users/u-b/active", headers=ha, json={"is_active": False}),
+                 lambda: c.post("/admin/users/u-a/active", headers=hb, json={"is_active": False}))
+    assert codes in ([200, 401], [200, 409])  # 401: already signed out by the other admin
+    with main.SessionLocal() as db:
+        assert db.query(main.User).filter_by(role="admin", is_active=True).count() == 1
