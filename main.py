@@ -56,6 +56,7 @@ from crms.routes import (
     children,
     duplicates,
     employee,
+    imports,
     reports,
     review,
     session,
@@ -71,5 +72,5 @@ if DATABASE_URL.split("://", 1)[-1].startswith("postgres:"):
 app = FastAPI(title="CRMS Document Receiving & Organizing Service", version="1.0.0")
 app.middleware("http")(request_log)
 for module in (session, admin, batches, review, employee, children, annual, verification, bank, reports, duplicates,
-               worklist, backups):
+               worklist, backups, imports):
     app.include_router(module.router)

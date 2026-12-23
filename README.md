@@ -75,8 +75,8 @@ python scripts\create_admin.py
 
 It refuses if an admin already exists. After that, the admin adds everyone else on the desktop app's **Users**
 screen (only admins see it). New users get a temporary password and must change it at first sign-in.
-Organizers and employees need an active area code: import the area list (`scripts/import_excel.py`) or add
-areas in the Areas box on the same screen.
+Organizers and employees need an active area code: bring in the area list on the
+**Import Excel** screen (or with `scripts/import_excel.py`), or add areas in the Areas box on the Users screen.
 
 ## Run the API
 

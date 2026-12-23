@@ -114,6 +114,7 @@ def test_every_client_call_matches_the_api(client, tmp_path):
     client.backup_status()
     client.set_backup_folder("E:\\CRMS_Backups")
     client.run_backup()
+    client.import_excel("children", "k.xlsx", b"x", 2026, save=False)
     client.list_areas()
     client.create_area("ABY", "Amhara", zone="North")
     client.set_area_active("ABY", False)

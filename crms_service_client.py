@@ -67,6 +67,7 @@ class CRMSServiceClient:
         data: Optional[dict[str, Any]] = None,
         files: Optional[dict[str, Any]] = None,
         headers: Optional[dict[str, str]] = None,
+        timeout: Any = httpx.USE_CLIENT_DEFAULT,
     ) -> httpx.Response:
         resp = self._client.request(
             method,
@@ -76,6 +77,7 @@ class CRMSServiceClient:
             data=data,
             files=files,
             headers=self._headers(headers),
+            timeout=timeout,
         )
         if resp.status_code >= 400:
             try:
@@ -299,6 +301,13 @@ class CRMSServiceClient:
 
     def run_backup(self) -> dict[str, Any]:
         return self._request("POST", "/admin/backup/run").json()
+
+    def import_excel(self, kind: str, filename: str, workbook: bytes, year: Optional[int],
+                     save: bool) -> dict[str, Any]:
+        """kind is areas, accounts or children. Without save the file is only checked."""
+        data: dict[str, Any] = {"save": str(save).lower(), **({"year": str(year)} if year else {})}
+        return self._request("POST", f"/admin/import/{kind}", data=data, timeout=900,
+                             files={"file": (filename, workbook, "application/octet-stream")}).json()
 
     def list_areas(self) -> list[dict[str, Any]]:
         return self._request("GET", "/admin/areas").json()

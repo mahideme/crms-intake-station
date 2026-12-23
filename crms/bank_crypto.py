@@ -75,11 +75,11 @@ def encrypt_plaintext(conn, key: bytes) -> int:
 
     conn is a psycopg connection of the database owner; the caller commits. Returns rows changed."""
     rows = conn.execute(
-        "SELECT account_id, current_number, proposed_number FROM bank_accounts "
+        "SELECT account_id, current_number, proposed_number, current_number_enc IS NOT NULL FROM bank_accounts "
         "WHERE current_number IS NOT NULL OR proposed_number IS NOT NULL").fetchall()
-    for account_id, current, proposed in rows:
+    for account_id, current, proposed, has_encrypted in rows:
         sets, args = ["current_number = NULL", "proposed_number = NULL"], []
-        if current:
+        if current and not has_encrypted:  # an encrypted number is newer (the Import Excel screen writes only that)
             enc, last4, digest = sealed(key, current)
             sets += ["current_number_enc = %s", "current_last4 = %s", "current_number_hash = %s"]
             args += [enc, last4, digest]

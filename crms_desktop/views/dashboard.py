@@ -75,15 +75,6 @@ class DashboardView:
         excel_group = QGroupBox("Progress and reports")
         ex_layout = QVBoxLayout(excel_group)
 
-        row1 = QHBoxLayout()
-        self.legacy_excel_edit = QLineEdit()
-        self.legacy_excel_edit.setPlaceholderText("Select pre-2027 Excel workbook (.xlsx)...")
-        self.browse_legacy_btn = QPushButton("Browse ≤2026 Excel")
-        self.import_legacy_btn = QPushButton("Stage Legacy Import")
-        row1.addWidget(self.legacy_excel_edit, 1)
-        row1.addWidget(self.browse_legacy_btn)
-        row1.addWidget(self.import_legacy_btn)
-
         row2 = QHBoxLayout()
         self.report_year_spin = QSpinBox()
         self.report_year_spin.setRange(2000, 2100)
@@ -103,7 +94,6 @@ class DashboardView:
         self.dashboard_table = QTableWidget(0, 0)
         self.dashboard_table.setEditTriggers(QTableWidget.NoEditTriggers)
 
-        ex_layout.addLayout(row1)
         ex_layout.addLayout(row2)
         ex_layout.addWidget(self.dashboard_table)
 
@@ -114,10 +104,6 @@ class DashboardView:
         layout.addWidget(kpi_group)
         layout.addWidget(excel_group, 2)
         layout.addWidget(self.activity_log, 1)
-
-        # Not built yet; these used to log fake "queued" messages (audit T2-7).
-        for w in (self.legacy_excel_edit, self.browse_legacy_btn, self.import_legacy_btn):
-            w.setVisible(False)  # not built yet; hidden rather than greyed out
         return page
 
     def on_refresh_dashboard(self) -> None:
