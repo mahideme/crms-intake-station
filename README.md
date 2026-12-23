@@ -5,6 +5,21 @@ Office staff: see **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** (installing, dail
 FastAPI service (`main.py`) with a PostgreSQL database, and a PySide6 desktop
 client (`crms_desktop_app.py`, code in `crms_desktop/`, one module per screen) that talks only to the API.
 
+## Try it (one double-click)
+
+On a Windows 10 or 11 PC with internet:
+
+1. Clone this repository, or press **Code**, **Download ZIP** and unzip it.
+2. Double-click **Try CRMS.cmd** (if Windows asks, choose **Run**). The first time takes a few minutes.
+3. In the sign-in window press **Organizer**, **Employee** or **Admin**.
+
+You get a working CRMS with 22 made-up children and their photos. There is nothing to install or set up first:
+it gets Python if it is missing and brings its own PostgreSQL. To practise adding photos, use the `sample-photos`
+folder. Close CRMS and everything stops; next time it opens with your changes still there. To start over, delete
+the folder `%LOCALAPPDATA%\CRMS_try`.
+
+The rest of this page is for a real installation and for developers.
+
 ## First-time setup (the easy way)
 
 1. On the main PC only: install PostgreSQL (postgresql.org/download/windows) and remember the password.

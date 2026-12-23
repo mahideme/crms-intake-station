@@ -7,11 +7,15 @@ from typing import Any
 
 import httpx
 
-from crms_service_client import CRMSApiError
+from crms_service_client import LOOPBACK, CRMSApiError
 
 NO_SERVER = ("Can't reach the CRMS server.\n\n"
              "Check that the main office PC is switched on and CRMS is running on it, "
              "and that this PC is connected to the office network.")
+
+NO_SERVER_HERE = ("CRMS isn't running on this computer.\n\n"
+                  "Just trying it out? Close this window and double-click \"Try CRMS\" in the CRMS folder. "
+                  "If CRMS is installed here, restart the computer.")
 
 # Server messages that are too technical for staff, in the words staff use.
 PLAIN = {
@@ -68,6 +72,13 @@ def _detail_text(detail: Any) -> str:
     return str(detail)
 
 
+def _is_this_pc(exc: httpx.RequestError) -> bool:
+    try:
+        return exc.request.url.host in LOOPBACK
+    except RuntimeError:  # the error carries no request
+        return False
+
+
 def friendly_error(exc: Exception) -> tuple[str, str]:
     """(message for staff, technical details for the developer)."""
     details = f"{type(exc).__name__}: {exc}"
@@ -86,7 +97,7 @@ def friendly_error(exc: Exception) -> tuple[str, str]:
         if isinstance(exc.__context__, ssl.SSLError) or "CERTIFICATE" in str(exc).upper():
             return ("This PC doesn't trust the CRMS server's certificate. "
                     "Ask your admin to set up the certificate on this PC."), details
-        return NO_SERVER, details
+        return (NO_SERVER_HERE if _is_this_pc(exc) else NO_SERVER), details
     if isinstance(exc, httpx.TimeoutException):
         return "The CRMS server is taking too long to answer. Try again in a minute.", details
     if isinstance(exc, httpx.HTTPError):

@@ -3,6 +3,9 @@
 CRMS keeps each child's photos and yearly record. One computer in the office is the **main
 computer**: it keeps the records. The other office computers connect to it.
 
+**Only want to try it?** Double-click **Try CRMS** in the CRMS folder and press **Organizer**. It uses
+made-up children and needs none of the steps below.
+
 ## 1. Installing (once, by the person who looks after the computers)
 
 **Main computer**

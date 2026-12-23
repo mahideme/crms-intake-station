@@ -143,3 +143,27 @@ def test_session_timeout_returns_to_sign_in(app, monkeypatch):
     win.client.close()
     win.deleteLater()
     app.processEvents()
+
+
+def test_try_crms_signs_in_with_one_click(app, monkeypatch):
+    monkeypatch.setenv("CRMS_TRY_PASSWORD", "sample-password")
+    client, used = FakeClient(session()), []
+    monkeypatch.setattr(client, "login", lambda *who: used.append(who) or session())
+    dlg = SignInDialog(client)
+    dlg.settings.setValue("last_user", "real.person")
+    dlg.try_buttons["emp1"].click()
+    wait_for(app, lambda: dlg.result() == dlg.DialogCode.Accepted, dlg)
+    assert used == [("emp1", "sample-password")]
+    assert dlg.settings.value("last_user") == "real.person"  # the normal sign-in window is not changed
+
+
+def test_sample_sign_in_is_hidden_normally(app, monkeypatch):
+    monkeypatch.delenv("CRMS_TRY_PASSWORD", raising=False)
+    assert not hasattr(SignInDialog(FakeClient()), "try_buttons")
+
+
+def test_no_server_on_this_pc_points_to_try_crms():
+    def error(url):
+        return httpx.ConnectError("refused", request=httpx.Request("GET", url))
+    assert "Try CRMS" in friendly_error(error("http://127.0.0.1:8000/x"))[0]
+    assert friendly_error(error("https://office-pc:8000/x"))[0] == NO_SERVER

@@ -26,6 +26,7 @@ _crms_ocr_tmp.png
 *.pdf
 *.xlsx
 *.xls
+!sample-photos/*.jpg
 
 # OS / editor clutter
 .DS_Store

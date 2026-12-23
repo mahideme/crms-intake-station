@@ -1,0 +1,3 @@
+# PostgreSQL 18 for "Try CRMS.cmd" only: it runs from .venv, so nothing is installed on the computer.
+# The hash (64-bit Windows) makes pip refuse a file that was changed.
+postgresql-binaries==18.6.0 --hash=sha256:075f493fd899a5aeef1aea47dbd6b662e6b634c0b904e4e754fdaf6fef2db343

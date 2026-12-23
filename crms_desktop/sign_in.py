@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -20,6 +22,7 @@ from api_worker import BackgroundRunner
 from crms_desktop.messages import friendly_error
 from crms_service_client import CRMSServiceClient, SessionInfo
 
+TRY_USERS = (("Organizer", "org1"), ("Employee", "emp1"), ("Admin", "admin"))  # scripts/make_test_data.py
 MIN_PASSWORD_LENGTH = 10  # same rule as the server (crms/config.py)
 
 
@@ -38,6 +41,7 @@ class SignInDialog(QDialog):
         self.session: Optional[SessionInfo] = None
         self.runner = BackgroundRunner(self)
         self.settings = QSettings("CRMS", "Desktop")
+        self.try_password = os.getenv("CRMS_TRY_PASSWORD", "")  # only set by "Try CRMS" (scripts/try_crms.py)
         self.setWindowTitle("CRMS — Sign in")
         self.setMinimumWidth(420)
         self.setStyleSheet("QLineEdit, QPushButton { font-size: 14px; padding: 6px; }")
@@ -68,7 +72,7 @@ class SignInDialog(QDialog):
         layout.addWidget(self.notice_label)
 
         form = QFormLayout()
-        self.user_edit = QLineEdit(str(self.settings.value("last_user", "")))
+        self.user_edit = QLineEdit("" if self.try_password else str(self.settings.value("last_user", "")))
         self.pass_edit = QLineEdit()
         self.pass_edit.setEchoMode(QLineEdit.Password)
         form.addRow("User name:", self.user_edit)
@@ -82,11 +86,38 @@ class SignInDialog(QDialog):
         self.sign_in_btn.setDefault(True)
         self.sign_in_btn.clicked.connect(self.on_sign_in)
         layout.addWidget(self.sign_in_btn)
-        hint = QLabel("Forgot your password? Ask your admin to reset it.")
-        hint.setStyleSheet("color: gray;")
-        layout.addWidget(hint)
+        if self.try_password:
+            layout.addWidget(self._build_try_row())
+        else:
+            hint = QLabel("Forgot your password? Ask your admin to reset it.")
+            hint.setStyleSheet("color: gray;")
+            layout.addWidget(hint)
         (self.pass_edit if self.user_edit.text() else self.user_edit).setFocus()
         return page
+
+    def _build_try_row(self) -> QWidget:
+        """One click signs in as a sample user; the children are made up."""
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.addWidget(QLabel("Trying CRMS with made-up children? Sign in as:"))
+        row = QHBoxLayout()
+        self.try_buttons = {}
+        for label, username in TRY_USERS:
+            btn = QPushButton(label)
+            btn.setAutoDefault(False)
+            btn.clicked.connect(lambda _checked=False, name=username: self._sign_in_as(name))
+            self.try_buttons[username] = btn
+            row.addWidget(btn)
+        layout.addLayout(row)
+        return box
+
+    def _sign_in_as(self, username: str) -> None:
+        if not self.sign_in_btn.isEnabled():
+            return  # already signing in
+        self.user_edit.setText(username)
+        self.pass_edit.setText(self.try_password)
+        self.on_sign_in()
 
     def on_sign_in(self) -> None:
         username, password = self.user_edit.text().strip(), self.pass_edit.text()
@@ -101,7 +132,8 @@ class SignInDialog(QDialog):
     def _on_signed_in(self, info: SessionInfo) -> None:
         self.sign_in_btn.setEnabled(True)
         self.sign_in_error.clear()
-        self.settings.setValue("last_user", info.username)
+        if not self.try_password:
+            self.settings.setValue("last_user", info.username)
         self.session = info
         if info.must_change_password:
             self.pages.setCurrentIndex(1)
