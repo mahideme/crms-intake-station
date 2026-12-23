@@ -35,7 +35,7 @@ STATE_LABELS = {
 def backup_text(info: dict | None, now: datetime | None = None) -> tuple[str, bool]:
     """(line for the Dashboard, True when it needs attention)."""
     if not info or not info.get("set_up"):
-        return "Backups are not set up yet. Ask your admin to run Install CRMS on the main computer.", True
+        return "No backup has been made yet. An admin can choose the folder and press Back up now in Settings.", True
     if not info.get("last_ok"):
         return f"No backup has worked yet. {info.get('message', '')}".strip(), True
     last = datetime.fromisoformat(info["last_ok"])

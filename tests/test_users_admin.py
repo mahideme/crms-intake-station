@@ -129,3 +129,35 @@ def test_two_admins_at_the_same_moment(fresh_db):
     assert codes in ([200, 401], [200, 409])  # 401: already signed out by the other admin
     with main.SessionLocal() as db:
         assert db.query(main.User).filter_by(role="admin", is_active=True).count() == 1
+
+
+def test_change_role_and_area(fresh_db):
+    with main.SessionLocal() as db:
+        add_area(db, "ABY")
+        add_area(db, "BED")
+        add_user(db, "boss", "admin", None)
+        add_user(db, "boss2", "admin", None)
+        add_user(db, "emp", "employee", "ABY")
+        h, h2, he = (login_headers(db, u) for u in ("boss", "boss2", "emp"))
+        db.commit()
+    c = TestClient(main.app)
+
+    def change(who, role, area, headers=h):
+        return c.post(f"/admin/users/{who}/role", headers=headers, json={"role": role, "assigned_cluster": area})
+
+    assert change("emp", "organizer", None).status_code == 422  # needs an area
+    assert change("emp", "boss", "ABY").status_code == 422
+    assert change("emp", "employee", "XXX").status_code == 422
+    assert change("boss", "employee", "ABY").status_code == 422  # not your own
+    r = change("emp", "organizer", "bed")
+    assert r.status_code == 200 and (r.json()["role"], r.json()["assigned_cluster"]) == ("organizer", "BED")
+    assert c.get("/children/ABY0001", headers=he).status_code == 401  # signed out
+    with main.SessionLocal() as db:
+        db.add(main.Batch(batch_id="b1", area_code="BED", task_type="photo_verification", reporting_year=2026,
+                          intake_method="folder", stage="Distributed", work_status="In Progress",
+                          assigned_user_id="emp"))
+        db.commit()
+    r = change("emp", "employee", "ABY")
+    assert r.status_code == 409 and "unfinished" in r.json()["detail"]
+    assert change("boss2", "employee", "ABY").status_code == 200
+    assert change("boss", "employee", "ABY", h2).status_code == 401

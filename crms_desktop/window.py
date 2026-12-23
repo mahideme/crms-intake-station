@@ -300,6 +300,8 @@ class CRMSIntakeStationWindow(
                 self._refresh_pair_ui()
         if section_name == "Users":
             self.on_load_users()
+        if section_name == "Settings":
+            self.on_load_backup()
         if section_name == "Batches" and self.session is not None and self.batches_area_edit.text().strip():
             self.on_load_batches()
         if section_name == "My work" and self.session is not None:

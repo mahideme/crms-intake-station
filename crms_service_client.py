@@ -287,6 +287,19 @@ class CRMSServiceClient:
     def set_user_active(self, user_id: str, is_active: bool) -> dict[str, Any]:
         return self._request("POST", f"/admin/users/{user_id}/active", json={"is_active": is_active}).json()
 
+    def change_role(self, user_id: str, role: str, area_code: str) -> dict[str, Any]:
+        payload = {"role": role, "assigned_cluster": area_code or None}
+        return self._request("POST", f"/admin/users/{user_id}/role", json=payload).json()
+
+    def backup_status(self) -> dict[str, Any]:
+        return self._request("GET", "/admin/backup").json()
+
+    def set_backup_folder(self, folder: str) -> dict[str, Any]:
+        return self._request("POST", "/admin/backup/folder", json={"folder": folder}).json()
+
+    def run_backup(self) -> dict[str, Any]:
+        return self._request("POST", "/admin/backup/run").json()
+
     def list_areas(self) -> list[dict[str, Any]]:
         return self._request("GET", "/admin/areas").json()
 

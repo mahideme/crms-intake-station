@@ -145,9 +145,13 @@ def backup() -> int:
         ok, message = False, f"The backup folder {dest} isn't there. Is the backup drive connected?"
     else:
         pg = ["--pg-bin", _pg_bin()] if _pg_bin() else []
-        code = crms_backup.main([*pg, "backup", "--dest", dest, "--database-url", url])
-        if code == 0:
-            code = crms_backup.main(["verify", "--dest", dest])
+        try:
+            code = crms_backup.main([*pg, "backup", "--dest", dest, "--database-url", url])
+            if code == 0:
+                code = crms_backup.main([*pg, "verify", "--dest", dest])
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - a full disk or no pg_dump must be recorded too
+            print(f"Backup stopped: {exc}", file=sys.stderr)
+            code = 1
         ok = code == 0
         message = "Backup made and checked." if ok else "The backup failed; see logs\\backup.log."
     record = {"time": datetime.now(timezone.utc).isoformat(), "ok": ok, "message": message,
