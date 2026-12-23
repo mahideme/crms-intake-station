@@ -34,7 +34,10 @@ class SessionView:
 
         self.api_url_edit = QLineEdit(os.getenv("CRMS_API_URL", "http://127.0.0.1:8000"))
         self._prefs = QSettings("CRMS", "Desktop")
-        self.storage_root_edit = QLineEdit(str(self._prefs.value("data_folder", r"C:\CRMS_Data")))
+        # "Try CRMS" keeps its drafts and pictures in its own folder (scripts/try_crms.py).
+        try_data = os.getenv("CRMS_TRY_DATA", "")
+        self.storage_root_edit = QLineEdit(try_data or str(self._prefs.value("data_folder", r"C:\CRMS_Data")))
+        self.storage_root_edit.setReadOnly(bool(try_data))
         self.default_area_edit = QLineEdit(str(self._prefs.value("default_area", "")))
         self.default_area_edit.setPlaceholderText("Area code, e.g. ABY")
         self.apply_settings_btn = QPushButton("Save server address")
@@ -49,7 +52,7 @@ class SessionView:
 
         self.apply_settings_btn.clicked.connect(self.on_apply_settings)
         self.storage_root_edit.editingFinished.connect(
-            lambda: self._prefs.setValue("data_folder", self.storage_root_edit.text().strip()))
+            lambda: try_data or self._prefs.setValue("data_folder", self.storage_root_edit.text().strip()))
         self.default_area_edit.editingFinished.connect(
             lambda: self._prefs.setValue("default_area", self.default_area_edit.text().strip().upper()))
         return page

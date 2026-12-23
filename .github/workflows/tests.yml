@@ -54,6 +54,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Try CRMS from a fresh copy, then a second time
+        shell: cmd
+        run: |
+          call "Try CRMS.cmd" -Check < nul || exit /b 1
+          call "Try CRMS.cmd" -Check < nul || exit /b 1
+      - name: Try CRMS log
+        if: failure()
+        shell: cmd
+        run: type "%LOCALAPPDATA%\CRMS_try\*.txt"
       - name: Install CRMS as the main computer
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -Role main -Quiet
