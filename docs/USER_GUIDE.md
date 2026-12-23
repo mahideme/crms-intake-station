@@ -64,7 +64,7 @@ CRMS opens on the screen for your job.
 **Admins**
 
 - **Users**: add people, reset a forgotten password (they choose a new one at sign-in), switch an
-  account off. Every organizer and employee needs an area.
+  account off, or change their role or area. Every organizer and employee needs an area.
 - **Dashboard**: progress per area, Excel and PDF exports, and the **last good backup**. If that
   line is red, check the backup drive is connected.
 
@@ -72,6 +72,8 @@ CRMS opens on the screen for your job.
 
 - Every night at 23:00 the main computer copies the records and photos to the backup folder
   and checks the copy. The Dashboard says when the last good backup was.
+- An admin can choose the backup folder and press **Back up now** in **Settings**. The folder is on the
+  main computer.
 - Keep the backup drive connected. Once a week, copy the backup folder to a second place.
 - **To update CRMS**: download the new ZIP, unzip it, copy what is inside over `C:\CRMS\app`
   (say yes to replace files), and double-click **Install CRMS** again on every computer, main computer first. On the
@@ -86,5 +88,5 @@ CRMS opens on the screen for your job.
 | You were signed out after 30 minutes | Sign in again. Your sorting and pairing work on this computer is kept. |
 | This account is locked for 15 minutes | Wait, or ask an admin to reset the password. |
 | Your account can't do this | That screen is for another job. Ask an admin if you need it. |
-| Backups are not set up / Last good backup: 3 days ago | Connect the backup drive. If it stays red, run **Install CRMS** on the main computer and choose the backup folder. |
+| Backups are not set up / Last good backup: 3 days ago | Connect the backup drive. If it stays red, an admin opens **Settings**, checks the backup folder and presses **Back up now**. |
 | Something went wrong in CRMS | Send the admin the file `C:\CRMS\app\logs\desktop-errors.log`. |

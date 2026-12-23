@@ -3,6 +3,8 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -20,6 +22,26 @@ from PySide6.QtWidgets import (
 )
 
 USER_COLUMNS = ["User name", "Full name", "Role", "Area", "Active", "Must change password"]
+ROLES = ["employee", "organizer", "admin"]
+
+
+class RoleDialog(QDialog):
+    def __init__(self, user: dict, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Role and area of {user['full_name']}")
+        form = QFormLayout(self)
+        self.role = QComboBox()
+        self.role.addItems(ROLES)
+        self.role.setCurrentText(user["role"])
+        self.area = QLineEdit(user["assigned_cluster"] or "")
+        self.area.setPlaceholderText("e.g. ABY (not needed for admins)")
+        form.addRow("Role", self.role)
+        form.addRow("Area code", self.area)
+        form.addRow(QLabel("They are signed out and see the new screens when they sign in again."))
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
 
 
 class UsersView:
@@ -33,7 +55,9 @@ class UsersView:
         self.users_reset_btn.clicked.connect(self.on_reset_user_password)
         self.users_active_btn = QPushButton("Deactivate")
         self.users_active_btn.clicked.connect(self.on_toggle_user_active)
-        for w in (refresh, self.users_reset_btn, self.users_active_btn):
+        self.users_role_btn = QPushButton("Change role or area…")
+        self.users_role_btn.clicked.connect(self.on_change_role)
+        for w in (refresh, self.users_role_btn, self.users_reset_btn, self.users_active_btn):
             bar.addWidget(w)
         bar.addStretch(1)
         root.addLayout(bar)
@@ -52,7 +76,7 @@ class UsersView:
         self.new_user_name = QLineEdit()
         self.new_user_full = QLineEdit()
         self.new_user_role = QComboBox()
-        self.new_user_role.addItems(["employee", "organizer", "admin"])
+        self.new_user_role.addItems(ROLES)
         self.new_user_area = QLineEdit()
         self.new_user_area.setPlaceholderText("e.g. ABY (not needed for admins)")
         self.new_user_pw = QLineEdit()
@@ -128,6 +152,7 @@ class UsersView:
     def _on_user_selected(self) -> None:
         u = self._selected_user()
         self.users_reset_btn.setEnabled(u is not None)
+        self.users_role_btn.setEnabled(u is not None)
         self.users_active_btn.setEnabled(u is not None)
         self.users_active_btn.setText("Activate" if u and not u["is_active"] else "Deactivate")
 
@@ -178,6 +203,19 @@ class UsersView:
             return
         self.runner.run(fn=lambda: self.client.reset_user_password(u["user_id"], pw),
                         on_success=lambda r: (self.statusBar().showMessage(f"Password reset for {r['username']}"),
+                                              self.on_load_users()),
+                        on_error=self._on_error)
+
+    def on_change_role(self) -> None:
+        u = self._selected_user()
+        if not u:
+            return
+        dialog = RoleDialog(u, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        role, area = dialog.role.currentText(), dialog.area.text().strip().upper()
+        self.runner.run(fn=lambda: self.client.change_role(u["user_id"], role, area),
+                        on_success=lambda r: (self.statusBar().showMessage(f"{r['username']} is now {r['role']}"),
                                               self.on_load_users()),
                         on_error=self._on_error)
 

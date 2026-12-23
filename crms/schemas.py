@@ -90,6 +90,16 @@ class SetActiveRequest(BaseModel):
     is_active: bool
 
 
+class ChangeRoleRequest(BaseModel):
+    role: str
+    assigned_cluster: Optional[str] = None
+
+
+class BackupFolderRequest(BaseModel):
+    # Kept as one line of .env, so nothing that would be read there as a quote, comment or new line.
+    folder: str = Field(min_length=2, max_length=300, pattern=r"^[^\x00-\x1f\"'`#$]+$")
+
+
 class CreateAreaRequest(BaseModel):
     area_code: str = Field(pattern=r"^[A-Za-z]{2,4}$")  # same rule as child IDs and the Excel import
     macro_region: str = Field(min_length=1, max_length=50)
