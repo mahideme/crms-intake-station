@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import (
     select,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from crms.config import USER_ROLES
@@ -24,6 +25,15 @@ from crms.security import (
 router = APIRouter()
 
 # --- User administration (admin only) ---
+
+
+def _commit_new(db: Session, taken: str) -> None:
+    """Commit a new row; 409 when another admin saved the same name a moment earlier."""
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=taken) from exc
 
 
 def _user_view(u: User) -> dict:
@@ -75,7 +85,7 @@ def create_user(
     )
     db.add(new_user)
     audit(db, user.user_id, "USER_CREATED", "user", new_user.user_id, f"role={payload.role}")
-    db.commit()
+    _commit_new(db, "User name already taken")
     return _user_view(new_user)
 
 
@@ -117,6 +127,12 @@ def set_user_active(
     target = _load_user(db, user_id)
     if target.user_id == user.user_id and not payload.is_active:
         raise HTTPException(status_code=422, detail="You can't deactivate your own account")
+    if not payload.is_active:
+        # Locked, so two admins turning each other off at the same moment can't leave CRMS without an admin.
+        admins = db.execute(select(User.user_id).where(User.role == "admin", User.is_active.is_(True))
+                            .order_by(User.user_id).with_for_update()).scalars().all()
+        if set(admins) == {target.user_id}:
+            raise HTTPException(status_code=409, detail="This is the only active admin")
     was_active = target.is_active
     target.is_active = payload.is_active
     if not payload.is_active:
@@ -151,7 +167,7 @@ def create_area(payload: CreateAreaRequest, user: User = Depends(get_current_use
                       woreda=payload.woreda, is_active=True)
     db.add(area)
     audit(db, user.user_id, "AREA_CREATED", "region_area", code, after=_area_view(area))
-    db.commit()
+    _commit_new(db, f"Area {code} already exists")
     return _area_view(area)
 
 
