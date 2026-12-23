@@ -243,17 +243,17 @@ class OtherPcPage(QWizardPage):
     def __init__(self) -> None:
         super().__init__()
         self.setTitle("Connect to the main CRMS computer")
-        self.setSubTitle("Ask your admin for the address and the certificate file (crms.crt).")
+        self.setSubTitle("Ask your admin for the computer's name and the certificate file (crms.crt).")
         form = QFormLayout(self)
         self.address = QLineEdit()
-        self.address.setPlaceholderText("e.g. https://MAINPC:8000")
+        self.address.setPlaceholderText("Name of the main computer, e.g. MAINPC")
         self.cert = QLineEdit()
         browse = QPushButton("Choose…")
         browse.clicked.connect(self._browse)
         row = QHBoxLayout()
         row.addWidget(self.cert, 1)
         row.addWidget(browse)
-        form.addRow("Server address:", self.address)
+        form.addRow("Main computer:", self.address)
         form.addRow("Certificate file:", row)
         self.error = _error()
         form.addRow(self.error)
@@ -266,12 +266,15 @@ class OtherPcPage(QWizardPage):
     def validatePage(self) -> bool:  # noqa: N802
         from crms_service_client import CRMSServiceClient
 
-        url, cert = self.address.text().strip().rstrip("/"), self.cert.text().strip()
+        url, cert = self.address.text().strip(), self.cert.text().strip()
         if not url or not cert:
             self.error.setText("Fill in both boxes.")
             return False
-        if "://" not in url:
-            url = "https://" + url
+        try:
+            url = first_run.server_url(url)
+        except ValueError as exc:
+            self.error.setText(str(exc))
+            return False
         self.error.setText("Testing the connection…")
         self.repaint()
         try:

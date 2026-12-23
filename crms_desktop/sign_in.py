@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from api_worker import BackgroundRunner
+from crms_desktop.connect import ConnectDialog
 from crms_desktop.messages import friendly_error
 from crms_service_client import CRMSServiceClient, SessionInfo
 
@@ -51,9 +52,17 @@ class SignInDialog(QDialog):
         self.pages.addWidget(self._build_new_password_page())
         layout = QVBoxLayout(self)
         layout.addWidget(self.pages)
-        server = QLabel(f"Server: {client.base_url}")
-        server.setStyleSheet("color: gray; font-size: 11px;")
-        layout.addWidget(server)
+        self.server_label = QLabel(f"Server: {client.base_url}")
+        self.server_label.setStyleSheet("color: gray; font-size: 11px;")
+        self.connect_btn = QPushButton("Connect to a server…")
+        self.connect_btn.setStyleSheet("font-size: 11px; padding: 3px 8px;")
+        self.connect_btn.setAutoDefault(False)
+        self.connect_btn.clicked.connect(self.on_connect_to_server)
+        self.connect_btn.setVisible(not self.try_password)  # "Try CRMS" always uses its own server
+        server_row = QHBoxLayout()
+        server_row.addWidget(self.server_label, 1)
+        server_row.addWidget(self.connect_btn)
+        layout.addLayout(server_row)
 
     # --- page 1: user name and password ---
 
@@ -94,6 +103,20 @@ class SignInDialog(QDialog):
             layout.addWidget(hint)
         (self.pass_edit if self.user_edit.text() else self.user_edit).setFocus()
         return page
+
+    def on_connect_to_server(self) -> None:
+        if not self.sign_in_btn.isEnabled() or self.pages.currentIndex() != 0:
+            return  # signing in, or choosing a new password, on the current server
+        dialog = ConnectDialog(self.client.base_url, self)
+        self._connect_dialog = dialog  # kept so its finished thread can clean up
+        if dialog.exec() != QDialog.Accepted or dialog.client is None:
+            return
+        self.client.close()
+        self.client = dialog.client  # the main window takes it over (SessionView.ask_sign_in)
+        self.server_label.setText(f"Server: {self.client.base_url}")
+        self.sign_in_error.clear()
+        self.notice_label.setText("Connected. Sign in with your user name and password.")
+        self.notice_label.show()
 
     def _build_try_row(self) -> QWidget:
         """One click signs in as a sample user; the children are made up."""
@@ -146,6 +169,8 @@ class SignInDialog(QDialog):
         text, details = friendly_error(exc)
         self.sign_in_error.setText(text)
         self.sign_in_error.setToolTip(details)
+        self.layout().activate()
+        self.resize(self.width(), max(self.height(), self.layout().totalHeightForWidth(self.width())))
         self.pass_edit.selectAll()
         self.pass_edit.setFocus()
 

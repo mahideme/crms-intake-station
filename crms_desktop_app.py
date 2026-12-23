@@ -1,5 +1,6 @@
 """Start the CRMS desktop app: setup the first time, then the sign-in window, then the main window."""
 
+import os
 import sys
 import traceback
 from datetime import datetime
@@ -44,11 +45,13 @@ if __name__ == "__main__":
         load_dotenv(ENV_PATH, override=True)
     try:
         win = CRMSIntakeStationWindow()
-    except ValueError as exc:  # e.g. CRMS_API_URL is http:// to another PC
-        QMessageBox.critical(None, "CRMS can't start",
-                             f"The server address in the settings isn't allowed.\n\n{exc}\n\n"
-                             "Ask your admin to check CRMS_API_URL in the .env file.")
-        sys.exit(1)
+    except (ValueError, OSError):  # an address that isn't allowed, or the certificate file is gone
+        from crms_desktop.connect import ConnectDialog
+
+        QMessageBox.warning(None, "CRMS", "The saved server settings can't be used. Choose the server again.")
+        if ConnectDialog(os.getenv("CRMS_API_URL", "")).exec() != ConnectDialog.Accepted:
+            sys.exit(0)
+        win = CRMSIntakeStationWindow()
     if not win.ask_sign_in():
         sys.exit(0)
     sys.exit(app.exec())

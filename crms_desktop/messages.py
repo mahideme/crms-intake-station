@@ -14,8 +14,8 @@ NO_SERVER = ("Can't reach the CRMS server.\n\n"
              "and that this PC is connected to the office network.")
 
 NO_SERVER_HERE = ("CRMS isn't running on this computer.\n\n"
-                  "Just trying it out? Close this window and double-click \"Try CRMS\" in the CRMS folder. "
-                  "If CRMS is installed here, restart the computer.")
+                  "To try it out, open \"Try CRMS\" instead. If the records are on another computer, "
+                  "press \"Connect to a server\".")
 
 # Server messages that are too technical for staff, in the words staff use.
 PLAIN = {

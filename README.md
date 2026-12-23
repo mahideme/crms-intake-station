@@ -38,7 +38,7 @@ The rest of this page is for a real installation and for developers.
   first admin, makes the bank key (save it to a USB stick), then creates the database, runs the migrations,
   creates the `crms_app` login with a random password, writes `.env` and starts the server.
 - **Another office PC**: asks for the main PC's address and its `crms.crt`, tests the connection and
-  writes `.env`.
+  writes `.env`. **Connect to a server…** on the sign-in window (and Settings) changes it later.
 
 It never overwrites an existing `.env`. `python crms_desktop_app.py --setup` reopens it on a PC without one.
 The manual steps below do the same by hand.

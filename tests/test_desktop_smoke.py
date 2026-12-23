@@ -23,18 +23,3 @@ def test_window_builds_and_every_section_opens(monkeypatch, tmp_path):
     win.client.close()
     win.deleteLater()
     app.processEvents()
-
-
-def test_rejected_url_keeps_the_working_connection(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    app = QApplication.instance() or QApplication([])
-    win = CRMSIntakeStationWindow()
-    old = win.client
-    warnings = []
-    monkeypatch.setattr("crms_desktop.views.session.QMessageBox.warning", lambda *a: warnings.append(a))
-    win.api_url_edit.setText("http://192.168.1.20:8000")
-    win.on_apply_settings()
-    assert warnings and win.client is old and not old._client.is_closed
-    win.client.close()
-    win.deleteLater()
-    app.processEvents()

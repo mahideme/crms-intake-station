@@ -27,7 +27,10 @@ made-up children and needs none of the steps below.
 **Other office computers**
 
 1. Unzip CRMS to `C:\CRMS\app` and double-click **Install CRMS**. Answer **No** to "main computer".
-2. Open **CRMS**. Type the address from the main computer and choose the `crms.crt` file.
+2. Open **CRMS**. Type the main computer's name (like `OFFICE-PC`) and choose the `crms.crt` file.
+
+To change the server later, press **Connect to a server…** on the sign-in window, or **Settings**, **Change
+server…**. CRMS tests the connection before it saves it.
 
 ## 2. Every day
 

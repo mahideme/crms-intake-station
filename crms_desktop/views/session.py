@@ -10,13 +10,14 @@ from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
     QGroupBox,
+    QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
+from crms_desktop.connect import ConnectDialog
 from crms_desktop.sign_in import SignInDialog
 from crms_service_client import CRMSServiceClient, SessionInfo
 
@@ -32,7 +33,7 @@ class SessionView:
         form_box = QGroupBox("Settings")
         form = QFormLayout(form_box)
 
-        self.api_url_edit = QLineEdit(os.getenv("CRMS_API_URL", "http://127.0.0.1:8000"))
+        self.server_address_label = QLabel(self.client.base_url)
         self._prefs = QSettings("CRMS", "Desktop")
         # "Try CRMS" keeps its drafts and pictures in its own folder (scripts/try_crms.py).
         try_data = os.getenv("CRMS_TRY_DATA", "")
@@ -40,17 +41,18 @@ class SessionView:
         self.storage_root_edit.setReadOnly(bool(try_data))
         self.default_area_edit = QLineEdit(str(self._prefs.value("default_area", "")))
         self.default_area_edit.setPlaceholderText("Area code, e.g. ABY")
-        self.apply_settings_btn = QPushButton("Save server address")
+        self.change_server_btn = QPushButton("Change server…")
 
-        form.addRow("Server address:", self.api_url_edit)
+        form.addRow("Server:", self.server_address_label)
+        form.addRow("", self.change_server_btn)
+        self.change_server_btn.setEnabled(not try_data)
         form.addRow("Data folder:", self.storage_root_edit)
         form.addRow("Default area code:", self.default_area_edit)
-        form.addRow("", self.apply_settings_btn)
 
         layout.addWidget(form_box)
         layout.addStretch(1)
 
-        self.apply_settings_btn.clicked.connect(self.on_apply_settings)
+        self.change_server_btn.clicked.connect(self.on_change_server)
         self.storage_root_edit.editingFinished.connect(
             lambda: try_data or self._prefs.setValue("data_folder", self.storage_root_edit.text().strip()))
         self.default_area_edit.editingFinished.connect(
@@ -61,7 +63,10 @@ class SessionView:
         """Show the sign-in window; True once signed in (the main window is then shown)."""
         dialog = SignInDialog(self.client, notice)
         self._sign_in_dialog = dialog  # kept until the next sign-in so its finished thread can clean up first
-        if dialog.exec() != QDialog.Accepted or dialog.session is None:
+        accepted = dialog.exec() == QDialog.Accepted
+        if dialog.client is not self.client:  # changed on the sign-in window
+            self._use_client(dialog.client)
+        if not accepted or dialog.session is None:
             return False
         self._on_login_ok(dialog.session)
         self.show()
@@ -147,24 +152,19 @@ class SessionView:
         self.kpi_backup_label.setStyleSheet("color: #b00020; font-weight: bold;" if warn else "color: #1b5e20;")
         self.statusBar().showMessage("Connected to the CRMS server" if ok else "The CRMS server has a problem")
 
-    def on_apply_settings(self) -> None:
-        new_url = self.api_url_edit.text().strip()
-        if not new_url:
-            QMessageBox.warning(self, "Server address", "Type the server address.")
+    def on_change_server(self) -> None:
+        dialog = ConnectDialog(self.client.base_url, self)
+        self._connect_dialog = dialog  # kept so its finished thread can clean up
+        if dialog.exec() != QDialog.Accepted or dialog.client is None:
             return
-        try:
-            new_client = CRMSServiceClient(base_url=new_url, verify=os.getenv("CRMS_API_CA"))
-        except ValueError as exc:
-            QMessageBox.warning(self, "Server address", str(exc))
-            return
-        was_logged_in = self.session is not None
         try:
             self.client.logout()
         except Exception:  # noqa: BLE001 - the old server may be gone; we sign in again anyway
             pass
         self.client.close()
-        self.client = new_client
-        self.statusBar().showMessage(f"Server address is now {new_url}")
-        if was_logged_in:
-            self._after_sign_out("The server address changed. Please sign in again.")
+        self._use_client(dialog.client)
+        self._after_sign_out("Connected. Sign in with your user name and password.")
 
+    def _use_client(self, client: CRMSServiceClient) -> None:
+        self.client = client
+        self.server_address_label.setText(client.base_url)
