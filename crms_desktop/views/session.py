@@ -199,6 +199,7 @@ class SessionView:
         self.users_table.setRowCount(0)
         self._users = []
         self.areas_list.clear()
+        self.bank_list.clear()
         self._backup_timer.stop()
         self.backup_box.setVisible(False)
         self.backup_folder_edit.clear()

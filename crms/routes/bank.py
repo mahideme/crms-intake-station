@@ -54,13 +54,15 @@ def _shared_with(db: Session, user: User, acc: BankAccount) -> list[str]:
 def _view(db: Session, user: User, child: Child, acc: Optional[BankAccount]) -> dict:
     if not acc:
         return {"child_id": child.child_id, "status": None, "beneficiary_name": child.full_name}
+    maker = db.get(User, acc.proposed_by) if acc.proposed_by else None
     return {
         "child_id": acc.child_id, "beneficiary_name": acc.beneficiary_name, "status": acc.status,
         "holder": acc.current_holder, "branch": acc.current_branch,
         "number": bank_crypto.masked(acc.current_last4),
         "proposed": None if not acc.proposed_last4 else {
             "holder": acc.proposed_holder, "branch": acc.proposed_branch,
-            "number": bank_crypto.masked(acc.proposed_last4), "by": acc.proposed_by, "at": acc.proposed_at},
+            "number": bank_crypto.masked(acc.proposed_last4), "by": acc.proposed_by,
+            "by_name": maker.full_name if maker else None, "at": acc.proposed_at},
         "last_check": None if not acc.checked_by else {
             "by": acc.checked_by, "at": acc.checked_at, "note": acc.check_note},
         "shared_with": _shared_with(db, user, acc),
