@@ -28,6 +28,7 @@ from crms_desktop.views.batches import BatchesView
 from crms_desktop.views.classification import ClassificationView
 from crms_desktop.views.dashboard import DashboardView
 from crms_desktop.views.duplicates import DuplicatesView
+from crms_desktop.views.imports import ImportsView
 from crms_desktop.views.pairing import PairingView
 from crms_desktop.views.session import SessionView
 from crms_desktop.views.users import UsersView
@@ -38,7 +39,7 @@ from intake_sync import IntakeItem, PairedChildRecord
 
 class CRMSIntakeStationWindow(
     DashboardView, ClassificationView, PairingView, BatchesView, SessionView, VerificationView, BankView,
-    DuplicatesView, UsersView,
+    DuplicatesView, UsersView, ImportsView,
     QMainWindow
 ):
     NAV_SECTIONS = [
@@ -51,6 +52,7 @@ class CRMSIntakeStationWindow(
         "Verify Photos",
         "Bank Check",
         "Duplicates",
+        "Import Excel",
         "Users",
         "Settings",
     ]
@@ -219,7 +221,8 @@ class CRMSIntakeStationWindow(
         return box
 
     def _follow_work_year(self, year: int) -> None:
-        for spin in (getattr(self, "report_year_spin", None), getattr(self, "verify_year_spin", None)):
+        for spin in (getattr(self, "report_year_spin", None), getattr(self, "verify_year_spin", None),
+                     getattr(self, "excel_year", None)):
             if spin is not None:
                 spin.setValue(year)
 
@@ -244,7 +247,8 @@ class CRMSIntakeStationWindow(
     ROLE_SECTIONS = {
         "organizer": {"Dashboard", "Classification", "Pair & Assign ID", "Batches", "Failed Intake",
                       "Verify Photos", "Bank Check", "Duplicates", "Settings"},
-        "admin": {"Dashboard", "Batches", "Verify Photos", "Bank Check", "Duplicates", "Users", "Settings"},
+        "admin": {"Dashboard", "Batches", "Verify Photos", "Bank Check", "Duplicates", "Import Excel", "Users",
+                  "Settings"},
         "employee": {"My work", "Verify Photos", "Settings"},
     }
     # The screen each role starts on.
@@ -265,6 +269,7 @@ class CRMSIntakeStationWindow(
         self.pages["Verify Photos"] = self._build_verification_page()
         self.pages["Bank Check"] = self._build_bank_page()
         self.pages["Duplicates"] = self._build_duplicates_page()
+        self.pages["Import Excel"] = self._build_import_page()
         self.pages["Users"] = self._build_users_page()
         self.pages["Settings"] = self._build_settings_page()
 

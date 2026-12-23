@@ -1,5 +1,7 @@
 """T3-4 bank verification: encrypted numbers, maker-checker, shared accounts, audited reveal."""
 
+import os
+
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -46,6 +48,9 @@ def test_maker_checker_and_masking(world):
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "pending_check" and r.json()["proposed"]["number"] == "****0001"
     assert "0130000000001" not in r.text
+    seen = api.get("/bank/AAA1", headers=h["org2"]).json()["proposed"]
+    with main.SessionLocal() as db:
+        assert seen["by_name"] == db.get(main.User, "org1").full_name  # the checker sees who typed it
     at = r.json()["proposed"]["at"]
     ok = {"approve": True, "proposed_at": at, "number": "0130000000001"}
     assert api.post("/bank/AAA1/check", json=ok, headers=h["org1"]).status_code == 403
@@ -115,3 +120,38 @@ def test_encrypt_script_and_api_login_columns(world):
         acc = db.execute(select(main.BankAccount)).scalar_one()
         acc.status = "needs_check"
         db.commit()
+
+
+def test_boxes_are_emptied_for_the_next_child(monkeypatch, tmp_path):
+    pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from crms_desktop.window import CRMSIntakeStationWindow
+
+    monkeypatch.chdir(tmp_path)
+    app = QApplication.instance() or QApplication([])
+    win = CRMSIntakeStationWindow()
+    monkeypatch.setattr(win.runner, "run", lambda **_kw: None)
+    boxes = (win.bank_holder_edit, win.bank_number_edit, win.bank_branch_edit, win.bank_check_number_edit,
+             win.bank_note_edit)
+
+    def fill():
+        for box in boxes:
+            box.setText("typed")
+
+    win._on_bank_queue([{"child_id": "AAA1"}, {"child_id": "AAA2"}])
+    win.bank_list.setCurrentRow(0)
+    fill()
+    win.on_select_bank(win.bank_list.currentItem())  # the same child again, after an error: nothing is lost
+    assert all(box.text() == "typed" for box in boxes)
+    win._on_bank({"child_id": "AAA1", "proposed": {"number": "****0001", "by": "x-1", "by_name": "Sara T", "at": "t"}})
+    assert "by Sara T" in win.bank_detail_label.text() and "x-1" not in win.bank_detail_label.text()
+    win.bank_list.setCurrentRow(1)
+    assert not any(box.text() for box in boxes)
+    fill()
+    win._on_bank_queue([{"child_id": "AAA1"}])  # what happens after Send for check
+    assert not any(box.text() for box in boxes)
+    win.client.close()
+    win.deleteLater()
+    app.processEvents()

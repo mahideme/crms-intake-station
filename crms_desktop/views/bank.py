@@ -83,6 +83,7 @@ class BankView:
         body.addLayout(right, 1)
         root.addLayout(body, 1)
         self._bank_shown = None  # (child_id, proposed_at of the proposal on screen or None)
+        self._bank_child = None  # whose details the boxes hold
         return page
 
     def on_load_bank_queue(self) -> None:
@@ -110,9 +111,14 @@ class BankView:
     def on_select_bank(self, item) -> None:
         self._bank_shown = None
         self.bank_detail_label.setText("Loading..." if item else "Choose a child on the left.")
+        child_id = item.data(Qt.UserRole) if item else None
+        if child_id != self._bank_child:  # what was typed for one child must never be sent for another
+            self._bank_child = child_id
+            for edit in (self.bank_holder_edit, self.bank_number_edit, self.bank_branch_edit,
+                         self.bank_check_number_edit, self.bank_note_edit):
+                edit.clear()
         if item is None:
             return
-        child_id = item.data(Qt.UserRole)
         self.runner.run(fn=lambda: self.client.get_bank(child_id), on_success=self._on_bank, on_error=self._on_error)
 
     def _on_bank(self, acc: dict) -> None:
@@ -126,7 +132,7 @@ class BankView:
         p = acc.get("proposed")
         if p:
             lines.append(f"Proposed: {p['number']}  holder {p.get('holder') or '-'}  branch {p.get('branch') or '-'}"
-                         f"  by {p.get('by')}")
+                         f"  by {p.get('by_name') or p.get('by')}")
         if acc.get("shared_with"):
             lines.append("Same account as: " + ", ".join(acc["shared_with"]) + " (fine for siblings)")
         self.bank_detail_label.setText("\n".join(lines))

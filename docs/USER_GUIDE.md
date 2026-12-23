@@ -65,6 +65,12 @@ CRMS opens on the screen for your job.
 
 - **Users**: add people, reset a forgotten password (they choose a new one at sign-in), switch an
   account off, or change their role or area. Every organizer and employee needs an area.
+- **Import Excel**: brings the office's Excel lists into CRMS, so nobody types children one by one.
+  Choose what is in the file (area list, bank accounts or child information), then the file. CRMS
+  checks every row and shows what it would add, change or leave out. Nothing is saved until you
+  press **Import**. The first time, import areas, then bank accounts, then children. Bank numbers
+  that look wrong wait in **Bank Check**. You can import a corrected file again: children
+  are updated, not doubled.
 - **Dashboard**: progress per area, Excel and PDF exports, and the **last good backup**. If that
   line is red, check the backup drive is connected.
 
